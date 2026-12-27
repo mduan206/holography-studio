@@ -1,0 +1,37 @@
+# HoloResNet Studio Python Dependencies (Python 3.12, Windows/Linux)
+#
+# STEP 1 (GPU PyTorch - install FIRST according to your GPU / CUDA driver):
+#   RTX 50xx (Blackwell, sm_120, CUDA 12.8+):
+#     pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
+#     pip install cupy-cuda13x==14.2.0
+#   RTX 30xx / 40xx (Ampere / Ada, CUDA 12.4/12.6):
+#     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#     pip install cupy-cuda12x
+#
+# STEP 2 (Core scientific, backend & C++ build deps):
+#   pip install -r requirements.txt
+
+# Backend API & Real-time Telemetry
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+websockets>=13.0
+pydantic>=2.9.0
+python-multipart>=0.0.12
+httpx>=0.27.0
+
+# High-speed Columnar Storage
+duckdb>=1.1.0
+pyarrow>=18.0.0
+
+# Scientific Computing & Imaging
+numpy>=2.0.0
+scipy>=1.14.0
+opencv-python>=4.10.0
+pillow>=11.0.0
+
+# Native C++17 / OpenMP / pybind11 Extension Build
+pybind11>=2.13.6
+ninja>=1.11.1
+
+# Testing & QA
+pytest>=8.3.0

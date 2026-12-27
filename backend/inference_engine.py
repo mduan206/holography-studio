@@ -1,0 +1,635 @@
+"""Warm-cached accelerated HoloResNet inference engine with explainable diagnostics capture.
+
+Zero modifications to `E:\\processing program\\depth reconstruction\\`:
+- Installs Phase 1 C++17+OpenMP+CUDA accelerators via `core_cpp.accelerated_pipeline`.
+- Caches loaded PyTorch model weights (`nn.Module`) on GPU across jobs (0s cold start).
+- Extends `B5ReferenceSelector` with explicit ordered-list fallback while staying
+  100% bit-identical for standard numbered recordings (`MgCF4`, etc.).
+- Attaches zero-overhead read-only forward hooks to `phys_rel_static` & `phys_rel_pod`
+  to capture `alpha_static`, `alpha_pod`, and `focus_attn` maps per frame.
+- Supports atomic per-frame DuckDB ingestion, pause/resume/cancel, and crash-safe
+  resume from already-completed frame directories.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+import threading
+import time
+from typing import Any, Callable
+
+import numpy as np
+import torch
+
+from backend.config import DEPTH_RECON_ROOT, STUDIO_ROOT
+
+for _p in (STUDIO_ROOT, DEPTH_RECON_ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+
+class WarmModelRegistry:
+    """Thread-safe GPU model weight pool to eliminate repeated disk loads between jobs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._nets: dict[tuple[str, str, str], tuple[torch.nn.Module, dict[str, Any]]] = {}
+        self._latest_diag: dict[str, np.ndarray | None] = {
+            "alpha_static": None,
+            "alpha_pod": None,
+            "focus_attn": None,
+        }
+        self._installed = False
+        self._worker_mod = None
+        self._lru_reader = None
+
+    def clear_latest_diagnostics(self) -> None:
+        self._latest_diag["alpha_static"] = None
+        self._latest_diag["alpha_pod"] = None
+        self._latest_diag["focus_attn"] = None
+
+    def snapshot_diagnostics(self) -> dict[str, np.ndarray]:
+        out: dict[str, np.ndarray] = {}
+        for k, v in self._latest_diag.items():
+            if v is not None:
+                out[k] = v.copy()
+        return out
+
+    def warm_model_keys(self) -> list[str]:
+        with self._lock:
+            return [f"{cls_name}@{dev}" for (cls_name, _w, dev) in self._nets.keys()]
+
+    def release_all(self) -> None:
+        with self._lock:
+            self._nets.clear()
+        if self._lru_reader is not None:
+            self._lru_reader.clear()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def ensure_initialized(self):
+        with self._lock:
+            if self._installed:
+                return self._worker_mod
+
+            from core_cpp.accelerated_pipeline import install_phase1_cpp_accelerators
+
+            worker_mod, lru_reader = install_phase1_cpp_accelerators(fast_png_compress=True)
+            self._worker_mod = worker_mod
+            self._lru_reader = lru_reader
+            self._install_warm_detector_wrappers()
+            self._installed = True
+            return self._worker_mod
+
+    def _get_or_load_net(
+        self,
+        key: tuple[str, str, str],
+        loader: Callable[[], tuple[torch.nn.Module, dict[str, Any]]],
+    ) -> tuple[torch.nn.Module, dict[str, Any]]:
+        with self._lock:
+            cached = self._nets.get(key)
+            if cached is not None:
+                return cached
+        net, meta = loader()
+        with self._lock:
+            self._nets[key] = (net, meta)
+        return net, meta
+
+    def _install_warm_detector_wrappers(self) -> None:
+        import holoresnet_b5 as hb5
+        from gated_a2 import image_size
+        from seq12_background import reference_offsets
+
+        registry = self
+        OrigSelector = hb5.B5ReferenceSelector
+
+        class StudioReferenceSelector(OrigSelector):
+            """Exact `B5ReferenceSelector` with explicit ordered-sequence fallback."""
+
+            def __init__(self, images, context):
+                super().__init__(images, context)
+                self._ordered_paths = list(dict.fromkeys(Path(p).resolve() for p in (*context, *images)))
+                self._index_map = {p: idx for idx, p in enumerate(self._ordered_paths)}
+
+            def select(self, target, shape):
+                # 1. Exact legacy behavior first (guarantees 0.000e+00 drift on numbered recordings)
+                paths = super().select(target, shape)
+                if paths:
+                    return paths
+                # 2. Fallback for arbitrary filenames / non-contiguous numbering / explicit lists
+                t_path = Path(target).resolve()
+                idx = self._index_map.get(t_path)
+                if idx is None or len(self._ordered_paths) < hb5.B5_WINDOW:
+                    return ()
+                offsets = range(hb5.B5_WINDOW)
+                anchor_order = sorted(offsets, key=lambda off: (not 3 <= off <= 8, abs(off - 6), off))
+                n = len(self._ordered_paths)
+                for off in anchor_order:
+                    start = idx - off
+                    if start < 0 or start + hb5.B5_WINDOW > n:
+                        continue
+                    refs, _ = reference_offsets(offsets, off)
+                    nearest = sorted(refs, key=lambda j: (abs(j - off), j))[: hb5.B5_REFERENCE_COUNT]
+                    cand = tuple(self._ordered_paths[start + j] for j in sorted(nearest))
+                    try:
+                        if all(image_size(p) == shape[::-1] for p in cand):
+                            return cand
+                    except OSError:
+                        continue
+                return ()
+
+        hb5.B5ReferenceSelector = StudioReferenceSelector
+
+        OrigV4PGA = hb5.HoloResNetV4DualPGADetector
+        OrigV4Raw = hb5.HoloResNetV4RawDetector
+        OrigB5 = hb5.HoloResNetB5Detector
+
+        def _make_gate_hook(slot_name: str):
+            def _hook(_mod, _inp, output):
+                try:
+                    t = output.detach()
+                    if t.ndim == 4:
+                        t = t[0, 0]
+                    arr = (t.float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy()
+                    registry._latest_diag[slot_name] = arr
+                except Exception:
+                    pass
+            return _hook
+
+        class WarmV4DualPGADetector(OrigV4PGA):
+            def __init__(self, weights, device, group, magnification, images, context):
+                key = ("v4_dual_pga", str(Path(weights).resolve()), str(device))
+
+                def _load():
+                    state = torch.load(weights, map_location="cpu", weights_only=True)
+                    if (
+                        state.get("arm") != "v4_dual_pga"
+                        or state.get("bg_method") != "B1"
+                        or state.get("step") != 400
+                        or "ema" not in state
+                    ):
+                        raise ValueError("HoloResNet v4 Dual-PGA 需要 v4_dual_pga (B1) Step 400 EMA 权重。")
+                    net = hb5.to_fast_v4(hb5.MultiMagPhysV4SlotAttnNet(state["seed"]), device).eval()
+                    net.load_state_dict(state["ema"], strict=True)
+                    # Attach zero-overhead read-only hooks for explainable diagnostics
+                    net.phys_rel_static.register_forward_hook(_make_gate_hook("alpha_static"))
+                    net.phys_rel_pod.register_forward_hook(_make_gate_hook("alpha_pod"))
+                    return net, {"seed": state["seed"]}
+
+                self.net, _ = registry._get_or_load_net(key, _load)
+                self.device = device
+                self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+                self.group = group
+                self.mag = float(magnification)
+                self.pitch = 20.0 / self.mag
+                self.references = StudioReferenceSelector(images, context)
+                self.last_focus_attn_map = None
+                self.last_review_context = None
+
+            def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                registry.clear_latest_diagnostics()
+                out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                if self.last_focus_attn_map is not None:
+                    arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                    registry._latest_diag["focus_attn"] = arr
+                return out
+
+        class WarmV4RawDetector(OrigV4Raw):
+            def __init__(self, weights, device, group, magnification, images, context):
+                self.use_bg = False
+                self.arm_name = "v4_raw_only"
+                self.last_focus_attn_map = None
+                self.last_review_context = None
+                key = ("v4_raw_only", str(Path(weights).resolve()), str(device))
+
+                def _load():
+                    state = torch.load(weights, map_location="cpu", weights_only=True)
+                    if state.get("arm") != "v4_raw_only" or state.get("step") != 400 or "ema" not in state:
+                        raise ValueError("HoloResNet v4 需要 v4_raw_only Step 400 EMA 权重。")
+                    net = hb5.to_fast_v4(hb5.MultiMagPhysV4Net(state["seed"]), device).eval()
+                    net.load_state_dict(state["ema"], strict=True)
+                    return net, {"seed": state["seed"]}
+
+                self.net, _ = registry._get_or_load_net(key, _load)
+                self.device = device
+                self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+                self.group = group
+                self.mag = float(magnification)
+                self.pitch = 20.0 / self.mag
+                self.references = None
+
+            def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                registry.clear_latest_diagnostics()
+                out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                if self.last_focus_attn_map is not None:
+                    arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                    registry._latest_diag["focus_attn"] = arr
+                return out
+
+        class WarmB5Detector(OrigB5):
+            def __init__(self, weights, device, group, magnification, images, context):
+                key = ("b5", str(Path(weights).resolve()), str(device))
+
+                def _load():
+                    state = torch.load(weights, map_location="cpu", weights_only=True)
+                    if state.get("method") != "B5" or state.get("step") != 600 or "ema" not in state:
+                        raise ValueError("HoloResNet 需要 B5 Step 600 EMA 权重。")
+                    net = hb5.to_fast_device(hb5.MultiMagPhysDeformV3Net(state["seed"]), device).eval()
+                    net.load_state_dict(state["ema"], strict=True)
+                    return net, {"seed": state["seed"]}
+
+                self.net, _ = registry._get_or_load_net(key, _load)
+                self.device = device
+                self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+                self.group = group
+                self.mag = float(magnification)
+                self.pitch = 20.0 / self.mag
+                self.references = StudioReferenceSelector(images, context)
+
+            def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                registry.clear_latest_diagnostics()
+                return super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+
+        hb5.HoloResNetV4DualPGADetector = WarmV4DualPGADetector
+        hb5.HoloResNetV4RawDetector = WarmV4RawDetector
+        hb5.HoloResNetB5Detector = WarmB5Detector
+
+
+WARM_REGISTRY = WarmModelRegistry()
+
+
+def build_worker_job_payload(req_dict: dict[str, Any], *, images_override: list[str] | None = None) -> dict[str, Any]:
+    """Translate Studio `JobCreateRequest` dict into frozen `pod_attention_worker.run_hybrid` schema."""
+    images = list(images_override) if images_override is not None else list(req_dict["images"])
+    all_images = list(req_dict["images"])
+    extra_ctx = list(req_dict.get("temporal_context") or [])
+    # Always pass full original sequence as temporal_context during partial resume so 9-ref window stays exact!
+    merged_ctx = list(dict.fromkeys([*extra_ctx, *all_images]))
+
+    pf = req_dict.get("physical_focus") or {"mode": "learned"}
+    pm = req_dict.get("particle_merge") or {"enabled": True}
+    af = req_dict.get("all_focus") or {"direction": 1}
+
+    payload: dict[str, Any] = {
+        "method": "depth_reconstruction_hybrid",
+        "task": "focus",
+        "pipeline": req_dict["pipeline"],
+        "optics": req_dict["optics"],
+        "optical_magnification": req_dict.get("optical_magnification"),
+        "lens_calibration": req_dict.get("lens_calibration"),
+        "images": images,
+        "temporal_context": merged_ctx,
+        "substrate_mode": req_dict.get("substrate_mode", "auto"),
+        "candidate_cap": int(req_dict.get("max_particles_per_frame", 350)),
+        "max_particles_per_frame": int(req_dict.get("max_particles_per_frame", 350)),
+        "b5_score_threshold": req_dict.get("b5_score_threshold"),
+        "physical_focus": pf,
+        "particle_merge": pm,
+        "all_focus": af,
+        "complex_physical_focus": bool(req_dict.get("complex_physical_focus", True)),
+        "morph_contour_sizing": bool(req_dict.get("morph_contour_sizing", True)),
+        "large_particle_soot_review": req_dict.get("large_particle_soot_review", True),
+        "gpu_device": int(req_dict.get("gpu_device", 0)),
+    }
+    if req_dict.get("mask_reference"):
+        payload["mask_reference"] = req_dict["mask_reference"]
+    if req_dict.get("substrate_threshold") is not None:
+        payload["substrate_threshold"] = int(req_dict["substrate_threshold"])
+    if req_dict.get("substrate_mask_file"):
+        payload["substrate_mask_file"] = req_dict["substrate_mask_file"]
+    if req_dict.get("substrate_reference_file"):
+        payload["substrate_reference_file"] = req_dict["substrate_reference_file"]
+    return payload
+
+
+def _read_csv_rows(path: Path) -> tuple[list[str], list[dict[str, Any]]]:
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        fields = list(reader.fieldnames or [])
+        rows = list(reader)
+    return fields, rows
+
+
+def _write_csv_rows(path: Path, fieldnames: list[str], rows: list[dict[str, Any]]) -> None:
+    tmp = path.with_suffix(".csv.tmp")
+    with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+    tmp.replace(path)
+
+
+def _save_diagnostics_npz(frame_dir: Path, maps: dict[str, np.ndarray]) -> list[str]:
+    if not maps:
+        return []
+    npz_path = frame_dir / "diagnostics.npz"
+    tmp_path = frame_dir / "diagnostics.tmp.npz"
+    np.savez_compressed(tmp_path, **maps)
+    tmp_path.replace(npz_path)
+    return sorted(maps.keys())
+
+
+def _parse_frame_dir_record(job_id: str, frame_index: int, frame_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    summary_path = frame_dir / "summary.json"
+    csv_path = frame_dir / "focused_particle_measurements.csv"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    _fields, rows = _read_csv_rows(csv_path) if csv_path.is_file() else ([], [])
+
+    avail_diag: list[str] = []
+    diag_path = frame_dir / "diagnostics.npz"
+    if diag_path.is_file():
+        with np.load(diag_path) as data:
+            avail_diag = sorted(list(data.files))
+
+    src = str(summary.get("source_image") or "")
+    frame_meta = {
+        "job_id": job_id,
+        "frame_index": int(frame_index),
+        "source_image": src,
+        "frame_name": Path(src).name if src else frame_dir.name,
+        "frame_dir": str(frame_dir),
+        "particle_count": int(summary.get("particle_count", len(rows))),
+        "sized_particle_count": int(summary.get("sized_particle_count", 0)),
+        "d10_um": summary.get("d10_um"),
+        "d50_um": summary.get("d50_um"),
+        "d90_um": summary.get("d90_um"),
+        "mean_diameter_um": summary.get("mean_diameter_um"),
+        "min_z_mm": summary.get("min_z_mm"),
+        "max_z_mm": summary.get("max_z_mm"),
+        "coarse_ms": summary.get("coarse_ms"),
+        "temporal_state": summary.get("temporal_state"),
+        "has_all_focus": (frame_dir / "ALL_FOCUS.png").is_file(),
+        "has_all_focus_clean": (frame_dir / "ALL_FOCUS_clean.png").is_file(),
+        "has_diagnostics": diag_path.is_file(),
+        "available_diagnostics": avail_diag,
+    }
+    return frame_meta, rows
+
+
+_FRAME_SAVED_RE = re.compile(r"帧\s+(\d+)/(\d+)\s*·\s*已保存")
+
+
+def detect_completed_frames(output_dir: Path, images: list[str]) -> dict[int, Path]:
+    """Return mapping of 1-based global frame_index -> completed frame_dir for checkpoint resume."""
+    frames_root = output_dir / "frames"
+    if not frames_root.is_dir():
+        return {}
+    completed: dict[int, Path] = {}
+    for idx, img in enumerate(images, 1):
+        stem = Path(img).stem
+        cand = frames_root / f"{idx:05d}_{stem}"
+        if (
+            cand.is_dir()
+            and (cand / "summary.json").is_file()
+            and (cand / "focused_particle_measurements.csv").is_file()
+        ):
+            completed[idx] = cand
+    return completed
+
+
+def execute_studio_job(
+    *,
+    job_id: str,
+    req_dict: dict[str, Any],
+    output_dir: Path,
+    on_progress: Callable[[float, str, int, int], None],
+    on_frame_saved: Callable[[dict[str, Any], list[dict[str, Any]]], None],
+    check_control: Callable[[], None],
+) -> dict[str, Any]:
+    """Run (or resume) a Studio batch job with warm models, C++/CUDA acceleration & diagnostics."""
+    worker_mod = WARM_REGISTRY.ensure_initialized()
+    from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    FULLFRAME_SIZING_CTX.enabled = bool(req_dict.get("high_fidelity_sizing", True))
+    FULLFRAME_SIZING_CTX.direction = int((req_dict.get("all_focus") or {}).get("direction", 1))
+    FULLFRAME_SIZING_CTX.gpu_device = int(req_dict.get("gpu_device", 0))
+    FULLFRAME_SIZING_CTX.clear_cache()
+
+    all_images = [str(Path(p).resolve()) for p in req_dict["images"]]
+    total_frames = len(all_images)
+    save_diag = bool(req_dict.get("save_diagnostics", True))
+
+    completed_map = detect_completed_frames(output_dir, all_images)
+    pending_indices = [i for i in range(1, total_frames + 1) if i not in completed_map]
+
+    # Case A: All frames already completed (e.g., interrupted right before final summary)
+    if not pending_indices:
+        return _consolidate_resumed_outputs(job_id, req_dict, output_dir, all_images, on_frame_saved)
+
+    # Case B: Fresh run (0 completed frames) — invoke `run_hybrid` directly into `output_dir`
+    if not completed_map:
+        payload = build_worker_job_payload(req_dict)
+        (output_dir / "job.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        frames_root = output_dir / "frames"
+        ingested: set[int] = set()
+        t_start = time.perf_counter()
+
+        def _progress(pct: float, msg: str) -> None:
+            m = _FRAME_SAVED_RE.search(msg)
+            if m:
+                fidx = int(m.group(1))
+                if fidx not in ingested and 1 <= fidx <= total_frames:
+                    stem = Path(all_images[fidx - 1]).stem
+                    fdir = frames_root / f"{fidx:05d}_{stem}"
+                    if fdir.is_dir():
+                        if save_diag:
+                            maps = WARM_REGISTRY.snapshot_diagnostics()
+                            _save_diagnostics_npz(fdir, maps)
+                        fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
+                        ingested.add(fidx)
+                        on_frame_saved(fmeta, frows)
+            on_progress(float(pct), msg, len(ingested), total_frames)
+
+        summary = worker_mod.run_hybrid(payload, output_dir, _progress, check_control)
+
+        # Ensure any remaining frames not caught by regex are ingested
+        for fidx in range(1, total_frames + 1):
+            if fidx not in ingested:
+                stem = Path(all_images[fidx - 1]).stem
+                fdir = frames_root / f"{fidx:05d}_{stem}"
+                if fdir.is_dir():
+                    fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
+                    ingested.add(fidx)
+                    on_frame_saved(fmeta, frows)
+
+        summary["studio_wall_seconds"] = time.perf_counter() - t_start
+        return summary
+
+    # Case C: Checkpoint Resume — run only missing frames in a staging dir, then merge atomically
+    stage_dir = output_dir / f".resume_stage_{int(time.time() * 1000)}"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    frames_root = output_dir / "frames"
+    frames_root.mkdir(parents=True, exist_ok=True)
+    t_start = time.perf_counter()
+
+    try:
+        # Ensure already-completed frames are indexed in DuckDB
+        for fidx in sorted(completed_map):
+            fmeta, frows = _parse_frame_dir_record(job_id, fidx, completed_map[fidx])
+            on_frame_saved(fmeta, frows)
+
+        pending_images = [all_images[i - 1] for i in pending_indices]
+        payload = build_worker_job_payload(req_dict, images_override=pending_images)
+        stage_frames_root = stage_dir / "frames"
+        already_done = len(completed_map)
+        done_now: set[int] = set()
+
+        def _stage_progress(pct: float, msg: str) -> None:
+            m = _FRAME_SAVED_RE.search(msg)
+            if m:
+                local_idx = int(m.group(1))
+                if 1 <= local_idx <= len(pending_indices) and local_idx not in done_now:
+                    global_idx = pending_indices[local_idx - 1]
+                    stem = Path(all_images[global_idx - 1]).stem
+                    src_dir = stage_frames_root / f"{local_idx:05d}_{stem}"
+                    dst_dir = frames_root / f"{global_idx:05d}_{stem}"
+                    if src_dir.is_dir():
+                        if save_diag:
+                            maps = WARM_REGISTRY.snapshot_diagnostics()
+                            _save_diagnostics_npz(src_dir, maps)
+                        _rewrite_frame_index(src_dir, global_idx)
+                        if dst_dir.exists():
+                            shutil.rmtree(dst_dir)
+                        shutil.move(str(src_dir), str(dst_dir))
+                        done_now.add(local_idx)
+                        fmeta, frows = _parse_frame_dir_record(job_id, global_idx, dst_dir)
+                        on_frame_saved(fmeta, frows)
+            overall_done = already_done + len(done_now)
+            overall_pct = 100.0 * (already_done + (pct / 100.0) * len(pending_indices)) / max(total_frames, 1)
+            on_progress(overall_pct, f"[续传] {msg}", overall_done, total_frames)
+
+        stage_summary = worker_mod.run_hybrid(payload, stage_dir, _stage_progress, check_control)
+
+        # Move any unmoved frame dirs
+        for local_idx, global_idx in enumerate(pending_indices, 1):
+            if local_idx not in done_now:
+                stem = Path(all_images[global_idx - 1]).stem
+                src_dir = stage_frames_root / f"{local_idx:05d}_{stem}"
+                dst_dir = frames_root / f"{global_idx:05d}_{stem}"
+                if src_dir.is_dir():
+                    _rewrite_frame_index(src_dir, global_idx)
+                    if dst_dir.exists():
+                        shutil.rmtree(dst_dir)
+                    shutil.move(str(src_dir), str(dst_dir))
+                    fmeta, frows = _parse_frame_dir_record(job_id, global_idx, dst_dir)
+                    on_frame_saved(fmeta, frows)
+
+        # Preserve run_manifest.json if absent in root
+        if not (output_dir / "run_manifest.json").is_file() and (stage_dir / "run_manifest.json").is_file():
+            shutil.copy2(stage_dir / "run_manifest.json", output_dir / "run_manifest.json")
+
+        merged = _consolidate_resumed_outputs(
+            job_id, req_dict, output_dir, all_images, on_frame_saved=None, base_hybrid_summary=stage_summary
+        )
+        merged["resumed"] = True
+        merged["resumed_frames"] = len(pending_indices)
+        merged["studio_wall_seconds"] = time.perf_counter() - t_start
+        return merged
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def _rewrite_frame_index(frame_dir: Path, global_idx: int) -> None:
+    """Fix `frame_index` inside a staged frame's CSV & summary.json before moving to final slot."""
+    csv_path = frame_dir / "focused_particle_measurements.csv"
+    if csv_path.is_file():
+        fields, rows = _read_csv_rows(csv_path)
+        for r in rows:
+            r["frame_index"] = str(global_idx)
+        if fields:
+            _write_csv_rows(csv_path, fields, rows)
+    sum_path = frame_dir / "summary.json"
+    if sum_path.is_file():
+        data = json.loads(sum_path.read_text(encoding="utf-8"))
+        data["frame_index"] = int(global_idx)
+        sum_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _consolidate_resumed_outputs(
+    job_id: str,
+    req_dict: dict[str, Any],
+    output_dir: Path,
+    all_images: list[str],
+    on_frame_saved: Callable[[dict[str, Any], list[dict[str, Any]]], None] | None,
+    base_hybrid_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Rebuild legacy `particle_measurements.csv`, `batch_summary.json`, `hybrid_summary.json` after resume."""
+    frames_root = output_dir / "frames"
+    all_rows: list[dict[str, Any]] = []
+    fieldnames: list[str] = []
+    per_frame: list[dict[str, Any]] = []
+
+    for fidx, img in enumerate(all_images, 1):
+        stem = Path(img).stem
+        fdir = frames_root / f"{fidx:05d}_{stem}"
+        fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
+        if on_frame_saved is not None:
+            on_frame_saved(fmeta, frows)
+        csv_path = fdir / "focused_particle_measurements.csv"
+        if csv_path.is_file():
+            fds, rows = _read_csv_rows(csv_path)
+            if not fieldnames and fds:
+                fieldnames = fds
+            all_rows.extend(rows)
+        sum_path = fdir / "summary.json"
+        if sum_path.is_file():
+            s = json.loads(sum_path.read_text(encoding="utf-8"))
+            per_frame.append({"output": str(fdir), **s})
+
+    if fieldnames:
+        _write_csv_rows(output_dir / "particle_measurements.csv", fieldnames, all_rows)
+
+    diams = [
+        float(r["apparent_equivalent_diameter_um"])
+        for r in all_rows
+        if str(r.get("measurement_valid", "")).lower() in ("true", "1")
+        and r.get("apparent_equivalent_diameter_um") not in (None, "")
+    ]
+    zs = [float(r["reconstruction_z_mm"]) for r in all_rows if r.get("reconstruction_z_mm") not in (None, "")]
+    q = np.quantile(diams, (0.1, 0.5, 0.9)).tolist() if diams else [None, None, None]
+
+    batch_summary = {
+        "frames": len(per_frame),
+        "per_frame": per_frame,
+        "particle_count": len(all_rows),
+        "sized_particle_count": len(diams),
+        "refined_particle_count": sum(str(r.get("refinement_applied", "")).lower() in ("true", "1") for r in all_rows),
+        "d10_um": q[0],
+        "d50_um": q[1],
+        "d90_um": q[2],
+        "mean_diameter_um": float(np.mean(diams)) if diams else None,
+        "min_z_mm": min(zs, default=None),
+        "max_z_mm": max(zs, default=None),
+    }
+    (output_dir / "batch_summary.json").write_text(json.dumps(batch_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    hybrid_summary = dict(base_hybrid_summary or {})
+    hybrid_summary.update(
+        {
+            "method": "depth_reconstruction_hybrid",
+            "optics": req_dict["optics"],
+            "task": "focus",
+            "pipeline": req_dict["pipeline"],
+            "frames": len(per_frame),
+            "particle_count": len(all_rows),
+            "sized_particle_count": len(diams),
+        }
+    )
+    (output_dir / "hybrid_summary.json").write_text(json.dumps(hybrid_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return hybrid_summary

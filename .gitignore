@@ -1,0 +1,43 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.pyd
+*.egg-info/
+.pytest_cache/
+
+# C++ / CMake / CUDA build intermediates
+core_cpp/build/
+build/
+out/
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+
+# Frontend / Tauri build outputs
+frontend/node_modules/
+frontend/dist/
+desktop/src-tauri/target/
+
+# Local runtime DB, logs & user runs
+studio_data/
+
+# Large profiling/run artifacts (keep lightweight JSON/MD reports & scripts tracked)
+benchmarks/sw00_baseline/runs/
+benchmarks/sw01_phase1/runs/
+benchmarks/sw00_baseline/*.prof
+benchmarks/**/*.npz
+benchmarks/**/*.csv
+*.png
+*.tiff
+*.tif
+*.bmp
+*.parquet
+*.duckdb
+
+# Keep Tauri desktop app icons tracked
+!desktop/src-tauri/icons/*.png
+!desktop/src-tauri/icons/*.ico
+!desktop/src-tauri/icons/*.icns

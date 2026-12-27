@@ -1,0 +1,2891 @@
+{
+  "timestamp": "2026-12-25 22:20:03",
+  "environment": {
+    "python": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+    "torch": "2.11.0+cu128",
+    "cuda": "12.8",
+    "cudnn": 91900,
+    "gpu_name": "NVIDIA GeForce RTX 5090 D v2",
+    "compute_capability": [
+      12,
+      0
+    ],
+    "weight_path": "E:\\processing program\\codexing file\\multimag_v4_pga_20261224\\v4_dual_pga_step400_ema.pt",
+    "weight_sha256": "a883e2b33990b45970e9f886f696486e93e91ac69c750ceeac53198c5f1f52e8",
+    "prototype_root": "E:\\processing program\\depth reconstruction"
+  },
+  "inputs": {
+    "mgcf4_images": [
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1735.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1736.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1737.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1738.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1739.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1740.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1741.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1742.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1743.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1744.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1745.tiff",
+      "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1746.tiff"
+    ],
+    "mgcf4_substrate_ref": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1400.tiff",
+    "cf4_calibration": "E:\\Proc_data\\标定结果文件夹\\CF4\\run_002\\lens_calibration.json",
+    "full200_csv": "E:\\Proc_data\\合成全息图\\multimag_ablation_full200_v6\\frames12_ablation_trainval_test402_200.csv",
+    "gate2_clips": {
+      "CF2": "test_CF2_000",
+      "CF3": "test_CF3_000",
+      "CF4": "v3_test_CF4_Case_2_000",
+      "M8X": "v3_test_M8X_Case_2_000"
+    }
+  },
+  "suites": {
+    "mgcf4_12f_learned": {
+      "suite": "mgcf4_12f_learned",
+      "frames": 12,
+      "focus_mode": "learned",
+      "wall_total_s": 205.634,
+      "wall_per_frame_s": 17.136,
+      "particle_count": 4104,
+      "sized_particle_count": 1436,
+      "duplicate_boxes_merged": 83,
+      "peak_vram_allocated_mb": 8183.97,
+      "stages": {
+        "stage.measure_contours": {
+          "calls": 24,
+          "total_ms": 172687.315,
+          "self_ms": 666.803,
+          "mean_ms": 7195.305
+        },
+        "sub.contour_metrics": {
+          "calls": 22845,
+          "total_ms": 162127.253,
+          "self_ms": 957.839,
+          "mean_ms": 7.097
+        },
+        "sub.segment_seeded_body": {
+          "calls": 293149,
+          "total_ms": 115106.143,
+          "self_ms": 13979.438,
+          "mean_ms": 0.393
+        },
+        "sub.fourier_4x_subpixel": {
+          "calls": 17213,
+          "total_ms": 23700.477,
+          "self_ms": 1690.23,
+          "mean_ms": 1.377
+        },
+        "stage.v4_dual_pga_predict": {
+          "calls": 12,
+          "total_ms": 21463.431,
+          "self_ms": 14.72,
+          "mean_ms": 1788.619
+        },
+        "sub.v4_pga_net_forward": {
+          "calls": 120,
+          "total_ms": 15692.719,
+          "self_ms": 8.479,
+          "mean_ms": 130.773
+        },
+        "sub.estimate_bg_method_B1": {
+          "calls": 12,
+          "total_ms": 6058.145,
+          "self_ms": 4.608,
+          "mean_ms": 504.845
+        },
+        "stage.export_all_focus": {
+          "calls": 12,
+          "total_ms": 5348.827,
+          "self_ms": 9.834,
+          "mean_ms": 445.736
+        },
+        "io.pil_image_save": {
+          "calls": 60,
+          "total_ms": 2844.806,
+          "self_ms": 1.454,
+          "mean_ms": 47.413
+        },
+        "stage.fixed_substrate": {
+          "calls": 1,
+          "total_ms": 1561.557,
+          "self_ms": 0.165,
+          "mean_ms": 1561.557
+        },
+        "io.read_gray": {
+          "calls": 132,
+          "total_ms": 1039.319,
+          "self_ms": 5.192,
+          "mean_ms": 7.874
+        },
+        "sub.propagate_layers_device": {
+          "calls": 4169,
+          "total_ms": 999.352,
+          "self_ms": 25.92,
+          "mean_ms": 0.24
+        },
+        "sub.v4_arm_features": {
+          "calls": 24,
+          "total_ms": 649.471,
+          "self_ms": 0.281,
+          "mean_ms": 27.061
+        },
+        "stage.pod_bg_from_images": {
+          "calls": 1,
+          "total_ms": 566.439,
+          "self_ms": 244.817,
+          "mean_ms": 566.439
+        },
+        "stage.tracked_substrate_mask": {
+          "calls": 12,
+          "total_ms": 506.997,
+          "self_ms": 27.669,
+          "mean_ms": 42.25
+        },
+        "sub.spatial_features_v4_gpu": {
+          "calls": 12,
+          "total_ms": 445.705,
+          "self_ms": 14.144,
+          "mean_ms": 37.142
+        },
+        "stage.make_reconstructor": {
+          "calls": 12,
+          "total_ms": 436.064,
+          "self_ms": 7.809,
+          "mean_ms": 36.339
+        },
+        "io.write_csv": {
+          "calls": 13,
+          "total_ms": 186.459,
+          "self_ms": 0.201,
+          "mean_ms": 14.343
+        },
+        "sub.decode_phys_deform_v2": {
+          "calls": 12,
+          "total_ms": 151.221,
+          "self_ms": 0.874,
+          "mean_ms": 12.602
+        },
+        "stage.pod_bg_fit": {
+          "calls": 12,
+          "total_ms": 150.731,
+          "self_ms": 69.199,
+          "mean_ms": 12.561
+        },
+        "stage.draw_particle_boxes": {
+          "calls": 24,
+          "total_ms": 68.653,
+          "self_ms": 7.827,
+          "mean_ms": 2.861
+        },
+        "stage.merge_particles": {
+          "calls": 12,
+          "total_ms": 67.073,
+          "self_ms": 45.932,
+          "mean_ms": 5.589
+        },
+        "io.write_json": {
+          "calls": 28,
+          "total_ms": 44.691,
+          "self_ms": 0.309,
+          "mean_ms": 1.596
+        },
+        "sub.build_bg_phys_4ch_s2": {
+          "calls": 24,
+          "total_ms": 39.963,
+          "self_ms": 2.329,
+          "mean_ms": 1.665
+        },
+        "stage.v4_dual_pga_init": {
+          "calls": 1,
+          "total_ms": 4.548,
+          "self_ms": 0.025,
+          "mean_ms": 4.548
+        }
+      },
+      "cprofile_top40": {
+        "by_cumtime": [
+          {
+            "func": "measure_contours",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 387,
+            "primitive_calls": 24,
+            "total_calls": 24,
+            "tottime_ms": 666.803,
+            "cumtime_ms": 172687.315
+          },
+          {
+            "func": "contour_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 529,
+            "primitive_calls": 22845,
+            "total_calls": 22845,
+            "tottime_ms": 957.839,
+            "cumtime_ms": 162127.253
+          },
+          {
+            "func": "segment_seeded_body",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particle_bodies.py",
+            "line": 14,
+            "primitive_calls": 293149,
+            "total_calls": 293149,
+            "tottime_ms": 13979.438,
+            "cumtime_ms": 115106.143
+          },
+          {
+            "func": "gaussian_filter",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 757,
+            "primitive_calls": 270304,
+            "total_calls": 270304,
+            "tottime_ms": 901.54,
+            "cumtime_ms": 42379.536
+          },
+          {
+            "func": "gaussian_filter1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 687,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 698.5,
+            "cumtime_ms": 38400.162
+          },
+          {
+            "func": "correlate1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 555,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 1215.582,
+            "cumtime_ms": 33881.952
+          },
+          {
+            "func": "binary_fill_holes",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 1083,
+            "primitive_calls": 199314,
+            "total_calls": 199314,
+            "tottime_ms": 617.013,
+            "cumtime_ms": 31514.144
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.correlate1d>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 31297.33,
+            "cumtime_ms": 31297.33
+          },
+          {
+            "func": "_ureduce",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 3827,
+            "primitive_calls": 643773,
+            "total_calls": 643773,
+            "tottime_ms": 1169.708,
+            "cumtime_ms": 30869.356
+          },
+          {
+            "func": "binary_dilation",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 407,
+            "primitive_calls": 199314,
+            "total_calls": 199314,
+            "tottime_ms": 652.805,
+            "cumtime_ms": 30740.702
+          },
+          {
+            "func": "_binary_erosion",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 216,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 1408.874,
+            "cumtime_ms": 27852.952
+          },
+          {
+            "func": "_fourier_4x_subpixel_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 433,
+            "primitive_calls": 17213,
+            "total_calls": 17213,
+            "tottime_ms": 1690.23,
+            "cumtime_ms": 23700.477
+          },
+          {
+            "func": "__exit__",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\autograd\\grad_mode.py",
+            "line": 293,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 5.138,
+            "cumtime_ms": 21471.024
+          },
+          {
+            "func": "predict",
+            "file": "E:\\processing program\\depth reconstruction\\holoresnet_b5.py",
+            "line": 284,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 14.72,
+            "cumtime_ms": 21463.431
+          },
+          {
+            "func": "median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 3914,
+            "primitive_calls": 605150,
+            "total_calls": 605150,
+            "tottime_ms": 377.235,
+            "cumtime_ms": 18400.799
+          },
+          {
+            "func": "_median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4003,
+            "primitive_calls": 605150,
+            "total_calls": 605150,
+            "tottime_ms": 2291.799,
+            "cumtime_ms": 16964.978
+          },
+          {
+            "func": "<method 'partition' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 643773,
+            "total_calls": 643773,
+            "tottime_ms": 15334.684,
+            "cumtime_ms": 15334.684
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion2>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 14388.586,
+            "cumtime_ms": 14388.586
+          },
+          {
+            "func": "_raw_fftnd",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 741,
+            "primitive_calls": 34426,
+            "total_calls": 34426,
+            "tottime_ms": 123.46,
+            "cumtime_ms": 13455.632
+          },
+          {
+            "func": "percentile",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4064,
+            "primitive_calls": 38610,
+            "total_calls": 38610,
+            "tottime_ms": 125.73,
+            "cumtime_ms": 13147.633
+          },
+          {
+            "func": "_wrapped_call_impl",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\nn\\modules\\module.py",
+            "line": 1775,
+            "primitive_calls": 12,
+            "total_calls": 7932,
+            "tottime_ms": 6.389,
+            "cumtime_ms": 12974.703
+          },
+          {
+            "func": "_call_impl",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\nn\\modules\\module.py",
+            "line": 1783,
+            "primitive_calls": 12,
+            "total_calls": 7932,
+            "tottime_ms": 11.569,
+            "cumtime_ms": 12974.609
+          },
+          {
+            "func": "_raw_fft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 58,
+            "primitive_calls": 68852,
+            "total_calls": 68852,
+            "tottime_ms": 12854.891,
+            "cumtime_ms": 12889.261
+          },
+          {
+            "func": "_quantile_unchecked",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4512,
+            "primitive_calls": 38623,
+            "total_calls": 38623,
+            "tottime_ms": 43.1,
+            "cumtime_ms": 12888.892
+          },
+          {
+            "func": "_quantile_ureduce_func",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4651,
+            "primitive_calls": 38623,
+            "total_calls": 38623,
+            "tottime_ms": 53.826,
+            "cumtime_ms": 12505.778
+          },
+          {
+            "func": "ifft2",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 1144,
+            "primitive_calls": 17213,
+            "total_calls": 17213,
+            "tottime_ms": 12.142,
+            "cumtime_ms": 12282.211
+          },
+          {
+            "func": "ifft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 219,
+            "primitive_calls": 34426,
+            "total_calls": 34426,
+            "tottime_ms": 24.861,
+            "cumtime_ms": 12039.326
+          },
+          {
+            "func": "_quantile",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4726,
+            "primitive_calls": 38623,
+            "total_calls": 38623,
+            "tottime_ms": 434.383,
+            "cumtime_ms": 11290.518
+          },
+          {
+            "func": "_feret_diameters_px",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particles.py",
+            "line": 275,
+            "primitive_calls": 5730,
+            "total_calls": 5730,
+            "tottime_ms": 3089.687,
+            "cumtime_ms": 10724.675
+          },
+          {
+            "func": "label",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_measurements.py",
+            "line": 43,
+            "primitive_calls": 201647,
+            "total_calls": 201647,
+            "tottime_ms": 7684.756,
+            "cumtime_ms": 10538.088
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 8353.133,
+            "cumtime_ms": 8353.133
+          },
+          {
+            "func": "forward",
+            "file": "E:\\processing program\\combustion foc\\hybrid_ablation\\multimag_v4_phys\\v4_slot_attn.py",
+            "line": 365,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 0.744,
+            "cumtime_ms": 8267.139
+          },
+          {
+            "func": "partition",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\fromnumeric.py",
+            "line": 732,
+            "primitive_calls": 605150,
+            "total_calls": 605150,
+            "tottime_ms": 355.37,
+            "cumtime_ms": 6804.311
+          },
+          {
+            "func": "estimate_bg_method",
+            "file": "E:\\processing program\\combustion foc\\hybrid_ablation\\multimag_v3_plus8x\\bg_degrade_methods.py",
+            "line": 448,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 4.608,
+            "cumtime_ms": 6058.145
+          },
+          {
+            "func": "export_all_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_all_focus.py",
+            "line": 207,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 9.834,
+            "cumtime_ms": 5348.827
+          },
+          {
+            "func": "build_protection_repaired",
+            "file": "E:\\processing program\\combustion foc\\hybrid_ablation\\multimag_v3_plus8x\\bg_degrade_methods.py",
+            "line": 85,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 274.485,
+            "cumtime_ms": 5294.333
+          },
+          {
+            "func": "synchronize",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\cuda\\__init__.py",
+            "line": 1152,
+            "primitive_calls": 342,
+            "total_calls": 342,
+            "tottime_ms": 1.708,
+            "cumtime_ms": 4968.782
+          },
+          {
+            "func": "<built-in method torch._C._cuda_synchronize>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 342,
+            "total_calls": 342,
+            "tottime_ms": 4961.143,
+            "cumtime_ms": 4961.143
+          },
+          {
+            "func": "_mean",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\_methods.py",
+            "line": 115,
+            "primitive_calls": 723211,
+            "total_calls": 723211,
+            "tottime_ms": 2485.898,
+            "cumtime_ms": 4564.915
+          },
+          {
+            "func": "mean",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\fromnumeric.py",
+            "line": 3737,
+            "primitive_calls": 648529,
+            "total_calls": 648529,
+            "tottime_ms": 520.025,
+            "cumtime_ms": 4470.026
+          }
+        ],
+        "by_tottime": [
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.correlate1d>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 31297.33,
+            "cumtime_ms": 31297.33
+          },
+          {
+            "func": "<method 'partition' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 643773,
+            "total_calls": 643773,
+            "tottime_ms": 15334.684,
+            "cumtime_ms": 15334.684
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion2>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 14388.586,
+            "cumtime_ms": 14388.586
+          },
+          {
+            "func": "segment_seeded_body",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particle_bodies.py",
+            "line": 14,
+            "primitive_calls": 293149,
+            "total_calls": 293149,
+            "tottime_ms": 13979.438,
+            "cumtime_ms": 115106.143
+          },
+          {
+            "func": "_raw_fft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 58,
+            "primitive_calls": 68852,
+            "total_calls": 68852,
+            "tottime_ms": 12854.891,
+            "cumtime_ms": 12889.261
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 8353.133,
+            "cumtime_ms": 8353.133
+          },
+          {
+            "func": "label",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_measurements.py",
+            "line": 43,
+            "primitive_calls": 201647,
+            "total_calls": 201647,
+            "tottime_ms": 7684.756,
+            "cumtime_ms": 10538.088
+          },
+          {
+            "func": "<built-in method torch._C._cuda_synchronize>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 342,
+            "total_calls": 342,
+            "tottime_ms": 4961.143,
+            "cumtime_ms": 4961.143
+          },
+          {
+            "func": "__getitem__",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_index_tricks_impl.py",
+            "line": 146,
+            "primitive_calls": 310362,
+            "total_calls": 310362,
+            "tottime_ms": 3352.714,
+            "cumtime_ms": 4150.741
+          },
+          {
+            "func": "_feret_diameters_px",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particles.py",
+            "line": 275,
+            "primitive_calls": 5730,
+            "total_calls": 5730,
+            "tottime_ms": 3089.687,
+            "cumtime_ms": 10724.675
+          },
+          {
+            "func": "<built-in method torch.conv2d>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 2148,
+            "total_calls": 2148,
+            "tottime_ms": 3040.338,
+            "cumtime_ms": 3040.338
+          },
+          {
+            "func": "<built-in method torch.quantile>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 2894.454,
+            "cumtime_ms": 2894.454
+          },
+          {
+            "func": "<method 'encode' of 'ImagingEncoder' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 3561,
+            "total_calls": 3561,
+            "tottime_ms": 2765.015,
+            "cumtime_ms": 2765.015
+          },
+          {
+            "func": "<method 'reduce' of 'numpy.ufunc' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 3260935,
+            "total_calls": 3260935,
+            "tottime_ms": 2702.792,
+            "cumtime_ms": 2702.792
+          },
+          {
+            "func": "_mean",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\_methods.py",
+            "line": 115,
+            "primitive_calls": 723211,
+            "total_calls": 723211,
+            "tottime_ms": 2485.898,
+            "cumtime_ms": 4564.915
+          },
+          {
+            "func": "<method 'sort' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 44353,
+            "total_calls": 44353,
+            "tottime_ms": 2359.061,
+            "cumtime_ms": 2359.061
+          },
+          {
+            "func": "cross",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particles.py",
+            "line": 292,
+            "primitive_calls": 8788408,
+            "total_calls": 8788408,
+            "tottime_ms": 2348.496,
+            "cumtime_ms": 2348.496
+          },
+          {
+            "func": "_median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4003,
+            "primitive_calls": 605150,
+            "total_calls": 605150,
+            "tottime_ms": 2291.799,
+            "cumtime_ms": 16964.978
+          },
+          {
+            "func": "<method 'get' of 'cupy._core.core._ndarray_base' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 4221,
+            "total_calls": 4221,
+            "tottime_ms": 2224.793,
+            "cumtime_ms": 2238.158
+          },
+          {
+            "func": "<method 'cpu' of 'torch._C.TensorBase' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 1120,
+            "total_calls": 1120,
+            "tottime_ms": 1965.249,
+            "cumtime_ms": 1965.249
+          },
+          {
+            "func": "_gaussian_kernel1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 656,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 1907.881,
+            "cumtime_ms": 3078.376
+          },
+          {
+            "func": "_fourier_4x_subpixel_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 433,
+            "primitive_calls": 17213,
+            "total_calls": 17213,
+            "tottime_ms": 1690.23,
+            "cumtime_ms": 23700.477
+          },
+          {
+            "func": "<method 'flatten' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 688102,
+            "total_calls": 688102,
+            "tottime_ms": 1634.478,
+            "cumtime_ms": 1634.478
+          },
+          {
+            "func": "<built-in method torch.tensor>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 31,
+            "total_calls": 31,
+            "tottime_ms": 1548.309,
+            "cumtime_ms": 1548.309
+          },
+          {
+            "func": "generate_binary_structure",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 124,
+            "primitive_calls": 384698,
+            "total_calls": 384698,
+            "tottime_ms": 1486.289,
+            "cumtime_ms": 3781.832
+          },
+          {
+            "func": "<method 'to' of 'torch._C.TensorBase' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 2603,
+            "total_calls": 2603,
+            "tottime_ms": 1468.283,
+            "cumtime_ms": 1468.283
+          },
+          {
+            "func": "_binary_erosion",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 216,
+            "primitive_calls": 199326,
+            "total_calls": 199326,
+            "tottime_ms": 1408.874,
+            "cumtime_ms": 27852.952
+          },
+          {
+            "func": "<built-in method numpy.asarray>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 4893352,
+            "total_calls": 4893352,
+            "tottime_ms": 1304.353,
+            "cumtime_ms": 1380.47
+          },
+          {
+            "func": "<built-in method torch.floor_divide>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 94,
+            "total_calls": 94,
+            "tottime_ms": 1253.632,
+            "cumtime_ms": 1253.632
+          },
+          {
+            "func": "correlate1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 555,
+            "primitive_calls": 540620,
+            "total_calls": 540620,
+            "tottime_ms": 1215.582,
+            "cumtime_ms": 33881.952
+          },
+          {
+            "func": "<built-in method builtins.isinstance>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 8539217,
+            "total_calls": 8547720,
+            "tottime_ms": 1192.723,
+            "cumtime_ms": 1913.798
+          },
+          {
+            "func": "_ureduce",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 3827,
+            "primitive_calls": 643773,
+            "total_calls": 643773,
+            "tottime_ms": 1169.708,
+            "cumtime_ms": 30869.356
+          },
+          {
+            "func": "<built-in method numpy.arange>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 2471526,
+            "total_calls": 2471526,
+            "tottime_ms": 1148.859,
+            "cumtime_ms": 1148.859
+          },
+          {
+            "func": "stack",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\shape_base.py",
+            "line": 378,
+            "primitive_calls": 1010,
+            "total_calls": 1010,
+            "tottime_ms": 1138.206,
+            "cumtime_ms": 1140.089
+          },
+          {
+            "func": "<GaussianBlur>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 48,
+            "total_calls": 48,
+            "tottime_ms": 1117.744,
+            "cumtime_ms": 1117.744
+          },
+          {
+            "func": "<built-in method torch.grid_sampler>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 24,
+            "total_calls": 24,
+            "tottime_ms": 1094.96,
+            "cumtime_ms": 1094.96
+          },
+          {
+            "func": "indices",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\numeric.py",
+            "line": 1726,
+            "primitive_calls": 384698,
+            "total_calls": 384698,
+            "tottime_ms": 1083.066,
+            "cumtime_ms": 1792.118
+          },
+          {
+            "func": "_get_output",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_ni_support.py",
+            "line": 78,
+            "primitive_calls": 1010381,
+            "total_calls": 1010381,
+            "tottime_ms": 1047.651,
+            "cumtime_ms": 2856.964
+          },
+          {
+            "func": "<built-in method torch.softmax>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 1010.84,
+            "cumtime_ms": 1010.84
+          },
+          {
+            "func": "_check_axes",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_ni_support.py",
+            "line": 110,
+            "primitive_calls": 668991,
+            "total_calls": 668991,
+            "tottime_ms": 970.385,
+            "cumtime_ms": 1701.728
+          }
+        ]
+      },
+      "cprofile_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\mgcf4_12f_learned.prof",
+      "frozen_particles_csv": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\frozen_reference\\mgcf4_12f_learned_particles_ref.csv",
+      "frozen_particles_csv_sha256": "7f1ec859dd17d0079863f571ff71d2e3b868a1299b89e16bfe4e23ec781f8e09",
+      "per_frame": [
+        {
+          "frame_index": 1,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1735.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 12615.124,
+          "particle_count": 347,
+          "sized_particle_count": 127,
+          "d10_um": 33.44143526963696,
+          "d50_um": 56.46865359819503,
+          "d90_um": 118.35857734532931,
+          "mean_diameter_um": 65.71794978154061,
+          "duplicate_boxes_merged": 2,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b29cd7db208ee3b54757f3ca61227af4b8db36a76d22d818eb150fe4615f0af9",
+          "all_focus_clean_sha256": "2bbecc5e001388770b828f26b5fa4aa4485188611aedb880cfe7f6e549149016"
+        },
+        {
+          "frame_index": 2,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1736.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 947.021,
+          "particle_count": 343,
+          "sized_particle_count": 114,
+          "d10_um": 19.65522521265853,
+          "d50_um": 55.88598581476455,
+          "d90_um": 120.75503193387311,
+          "mean_diameter_um": 69.5574702396129,
+          "duplicate_boxes_merged": 6,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "a074edb77726ff6384ec182f84f18aa3bb4073037a6eac5e50720f02be01c711",
+          "all_focus_clean_sha256": "f7586e9fc12536afe6fe68a0ca4e2cde7459c11664ec163eccf6769d95582ca4"
+        },
+        {
+          "frame_index": 3,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1737.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 952.329,
+          "particle_count": 346,
+          "sized_particle_count": 117,
+          "d10_um": 19.92142314189817,
+          "d50_um": 45.726979080890814,
+          "d90_um": 129.14840719419507,
+          "mean_diameter_um": 64.7734770399203,
+          "duplicate_boxes_merged": 4,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "7669c3b45a9ac586582586c58784798329b1e9e2abf35528c53f81b4e54e16d8",
+          "all_focus_clean_sha256": "eba9b6e40fcf71008f12ab86326797684b3ff79352f0cc0aa103355c43f2e79d"
+        },
+        {
+          "frame_index": 4,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1738.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 946.761,
+          "particle_count": 339,
+          "sized_particle_count": 121,
+          "d10_um": 19.96468394187892,
+          "d50_um": 55.77004541954432,
+          "d90_um": 131.83731212889384,
+          "mean_diameter_um": 72.18437850412298,
+          "duplicate_boxes_merged": 11,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b51b55ba94d1f3be668df5b0b644700354b1d2e5d7ca92f0afc3b466a97dcfd3",
+          "all_focus_clean_sha256": "ac35e674a9e3438b20c12932a2ae56d59dc787b61ca9bcffed5210c9744f739c"
+        },
+        {
+          "frame_index": 5,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1739.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 892.274,
+          "particle_count": 343,
+          "sized_particle_count": 125,
+          "d10_um": 22.188057059159547,
+          "d50_um": 57.614179050685586,
+          "d90_um": 180.6008124556123,
+          "mean_diameter_um": 78.96799988297704,
+          "duplicate_boxes_merged": 7,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "4d662048f9fb5c907db6d20224bb555f2dd00e3d7014d0809d85c4fabdff776f",
+          "all_focus_clean_sha256": "062c9d8b3bae8dbdd2768ce3d0330b320d03a93cb2374b93deb4f7a88f3d549a"
+        },
+        {
+          "frame_index": 6,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1740.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 912.178,
+          "particle_count": 341,
+          "sized_particle_count": 125,
+          "d10_um": 21.00124049688458,
+          "d50_um": 53.61963583253163,
+          "d90_um": 129.67057951643042,
+          "mean_diameter_um": 71.29644320334002,
+          "duplicate_boxes_merged": 8,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "d1325ffdcdd70bcff2272aae2df80c4a1a0080440ff1952d8d1ef8e4ae0fe9d4",
+          "all_focus_clean_sha256": "677917aeecf6b3278d9a529a45d17a837c886f5f1a370c6b1b386e512ae9f478"
+        },
+        {
+          "frame_index": 7,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1741.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 918.23,
+          "particle_count": 343,
+          "sized_particle_count": 119,
+          "d10_um": 18.288504225101207,
+          "d50_um": 55.77004541954432,
+          "d90_um": 114.2173060593882,
+          "mean_diameter_um": 67.54485223054292,
+          "duplicate_boxes_merged": 5,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "976955c8388f32604dd0482821cc6ffba6146c85c53e8d499b821dafae7e94dc",
+          "all_focus_clean_sha256": "3ac9cad2a742c8af89aecf004a47e09c3c3cf5e1c55f1e20d492cc033b2c38ac"
+        },
+        {
+          "frame_index": 8,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1742.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 895.38,
+          "particle_count": 343,
+          "sized_particle_count": 113,
+          "d10_um": 19.92223956344414,
+          "d50_um": 59.62068640135891,
+          "d90_um": 115.72622316941853,
+          "mean_diameter_um": 67.48018771083655,
+          "duplicate_boxes_merged": 5,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b3afb61ad5dc90578b6663454876e329e6633b7dfa38e4ecaac3db4fc6216dd4",
+          "all_focus_clean_sha256": "a48cf3aea0d434c70705fda33b8abf667133de8a5c894ea3e5181e86cb8f7ff4"
+        },
+        {
+          "frame_index": 9,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1743.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 901.994,
+          "particle_count": 340,
+          "sized_particle_count": 105,
+          "d10_um": 24.729295783104348,
+          "d50_um": 55.29940371017965,
+          "d90_um": 143.51116393323727,
+          "mean_diameter_um": 75.2364057655992,
+          "duplicate_boxes_merged": 10,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "7b486da72c31363a9e74085cfb739fe8824ce00980fd6b9753f9bc62788cf4fb",
+          "all_focus_clean_sha256": "c68a5fc0d67499f2d306d0b086a1e66ecee76e6aae6e0cde45411fdf0d3b9dab"
+        },
+        {
+          "frame_index": 10,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1744.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 903.43,
+          "particle_count": 340,
+          "sized_particle_count": 121,
+          "d10_um": 20.44972672611654,
+          "d50_um": 53.12994853579951,
+          "d90_um": 115.11488849423229,
+          "mean_diameter_um": 66.74826264422002,
+          "duplicate_boxes_merged": 8,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "e3b4ad6451daab2f8acf6c07569dd07d9c3b6d0f7e4cb15a71412a892f1f7c0e",
+          "all_focus_clean_sha256": "4f1fbf1a5c592ba57f8f29436b2b81c54af73fae854d3e68571c4c14cb61d8b8"
+        },
+        {
+          "frame_index": 11,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1745.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 891.598,
+          "particle_count": 342,
+          "sized_particle_count": 131,
+          "d10_um": 17.709982845266502,
+          "d50_um": 58.06606188713907,
+          "d90_um": 125.5411705062391,
+          "mean_diameter_um": 72.08741894235212,
+          "duplicate_boxes_merged": 7,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "2f47ac79feca64396d861914a54ad5392beaf0c5c454edca423bb550f0d28688",
+          "all_focus_clean_sha256": "c0be53f3e98d6c3140d98f25170d13657da10ad1b60ce3ee1533e136ae250908"
+        },
+        {
+          "frame_index": 12,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1746.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 889.65,
+          "particle_count": 337,
+          "sized_particle_count": 118,
+          "d10_um": 21.631153007443153,
+          "d50_um": 62.82226785830386,
+          "d90_um": 147.91394434675615,
+          "mean_diameter_um": 78.19424214505221,
+          "duplicate_boxes_merged": 10,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "68a4c61b07abbcf9674c6d294eaf23eea84ded99173d72fd149f9a883582a754",
+          "all_focus_clean_sha256": "8b969d42890d8e62b5038ba12765d2eabec30f821c55f517d10cd16394b223de"
+        }
+      ]
+    },
+    "mgcf4_12f_particles": {
+      "suite": "mgcf4_12f_particles",
+      "frames": 12,
+      "focus_mode": "particles",
+      "wall_total_s": 104.113,
+      "wall_per_frame_s": 8.676,
+      "particle_count": 4160,
+      "sized_particle_count": 756,
+      "duplicate_boxes_merged": 27,
+      "peak_vram_allocated_mb": 8185.59,
+      "stages": {
+        "stage.search_point_focus": {
+          "calls": 12,
+          "total_ms": 49618.2,
+          "self_ms": 21.09,
+          "mean_ms": 4134.85
+        },
+        "sub.focus_scorer_score": {
+          "calls": 21168,
+          "total_ms": 42062.153,
+          "self_ms": 34507.807,
+          "mean_ms": 1.987
+        },
+        "stage.measure_at_focus": {
+          "calls": 12,
+          "total_ms": 35924.803,
+          "self_ms": 426.441,
+          "mean_ms": 2993.734
+        },
+        "sub.contour_metrics": {
+          "calls": 6500,
+          "total_ms": 30833.422,
+          "self_ms": 191.332,
+          "mean_ms": 4.744
+        },
+        "sub.segment_seeded_body": {
+          "calls": 67553,
+          "total_ms": 20579.164,
+          "self_ms": 2447.943,
+          "mean_ms": 0.305
+        },
+        "stage.v4_dual_pga_predict": {
+          "calls": 12,
+          "total_ms": 10209.175,
+          "self_ms": 9.723,
+          "mean_ms": 850.765
+        },
+        "sub.fourier_4x_subpixel": {
+          "calls": 5537,
+          "total_ms": 6385.601,
+          "self_ms": 478.496,
+          "mean_ms": 1.153
+        },
+        "sub.v4_pga_net_forward": {
+          "calls": 120,
+          "total_ms": 5471.462,
+          "self_ms": 8.599,
+          "mean_ms": 45.596
+        },
+        "sub.propagate_layers_device": {
+          "calls": 24958,
+          "total_ms": 5196.795,
+          "self_ms": 189.235,
+          "mean_ms": 0.208
+        },
+        "io.pil_image_save": {
+          "calls": 60,
+          "total_ms": 2817.88,
+          "self_ms": 1.216,
+          "mean_ms": 46.965
+        },
+        "stage.export_all_focus": {
+          "calls": 12,
+          "total_ms": 2603.47,
+          "self_ms": 8.645,
+          "mean_ms": 216.956
+        },
+        "stage.fixed_substrate": {
+          "calls": 1,
+          "total_ms": 1315.772,
+          "self_ms": 0.154,
+          "mean_ms": 1315.772
+        },
+        "io.read_gray": {
+          "calls": 132,
+          "total_ms": 1103.461,
+          "self_ms": 5.182,
+          "mean_ms": 8.36
+        },
+        "sub.estimate_bg_method_B1": {
+          "calls": 12,
+          "total_ms": 962.126,
+          "self_ms": 4.34,
+          "mean_ms": 80.177
+        },
+        "sub.v4_arm_features": {
+          "calls": 24,
+          "total_ms": 693.027,
+          "self_ms": 0.296,
+          "mean_ms": 28.876
+        },
+        "stage.tracked_substrate_mask": {
+          "calls": 12,
+          "total_ms": 504.312,
+          "self_ms": 26.817,
+          "mean_ms": 42.026
+        },
+        "stage.make_reconstructor": {
+          "calls": 12,
+          "total_ms": 273.728,
+          "self_ms": 7.47,
+          "mean_ms": 22.811
+        },
+        "io.write_csv": {
+          "calls": 13,
+          "total_ms": 182.498,
+          "self_ms": 0.203,
+          "mean_ms": 14.038
+        },
+        "stage.pod_bg_from_images": {
+          "calls": 2,
+          "total_ms": 179.218,
+          "self_ms": 6.939,
+          "mean_ms": 89.609
+        },
+        "stage.pod_bg_fit": {
+          "calls": 12,
+          "total_ms": 145.13,
+          "self_ms": 61.425,
+          "mean_ms": 12.094
+        },
+        "sub.spatial_features_v4_gpu": {
+          "calls": 12,
+          "total_ms": 80.905,
+          "self_ms": 13.429,
+          "mean_ms": 6.742
+        },
+        "stage.merge_particles": {
+          "calls": 12,
+          "total_ms": 65.685,
+          "self_ms": 43.604,
+          "mean_ms": 5.474
+        },
+        "sub.decode_phys_deform_v2": {
+          "calls": 12,
+          "total_ms": 54.946,
+          "self_ms": 0.853,
+          "mean_ms": 4.579
+        },
+        "io.write_json": {
+          "calls": 28,
+          "total_ms": 47.442,
+          "self_ms": 0.28,
+          "mean_ms": 1.694
+        },
+        "stage.draw_particle_boxes": {
+          "calls": 24,
+          "total_ms": 41.763,
+          "self_ms": 4.733,
+          "mean_ms": 1.74
+        },
+        "sub.build_bg_phys_4ch_s2": {
+          "calls": 24,
+          "total_ms": 6.122,
+          "self_ms": 2.317,
+          "mean_ms": 0.255
+        },
+        "stage.v4_dual_pga_init": {
+          "calls": 1,
+          "total_ms": 5.693,
+          "self_ms": 0.025,
+          "mean_ms": 5.693
+        }
+      },
+      "cprofile_top40": {
+        "by_cumtime": [
+          {
+            "func": "search_point_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 376,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 21.09,
+            "cumtime_ms": 49618.2
+          },
+          {
+            "func": "search_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 189,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 364.385,
+            "cumtime_ms": 49562.374
+          },
+          {
+            "func": "scan_curves",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 148,
+            "primitive_calls": 10608,
+            "total_calls": 10608,
+            "tottime_ms": 466.417,
+            "cumtime_ms": 47559.02
+          },
+          {
+            "func": "refine_targets",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 171,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 412.19,
+            "cumtime_ms": 43885.075
+          },
+          {
+            "func": "score",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 126,
+            "primitive_calls": 21168,
+            "total_calls": 21168,
+            "tottime_ms": 34507.807,
+            "cumtime_ms": 42062.153
+          },
+          {
+            "func": "measure_at_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 413,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 426.441,
+            "cumtime_ms": 35924.803
+          },
+          {
+            "func": "contour_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 529,
+            "primitive_calls": 6500,
+            "total_calls": 6500,
+            "tottime_ms": 191.332,
+            "cumtime_ms": 30833.422
+          },
+          {
+            "func": "segment_seeded_body",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particle_bodies.py",
+            "line": 14,
+            "primitive_calls": 67553,
+            "total_calls": 67553,
+            "tottime_ms": 2447.943,
+            "cumtime_ms": 20579.164
+          },
+          {
+            "func": "__exit__",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\autograd\\grad_mode.py",
+            "line": 293,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 5.046,
+            "cumtime_ms": 10216.691
+          },
+          {
+            "func": "predict",
+            "file": "E:\\processing program\\depth reconstruction\\holoresnet_b5.py",
+            "line": 284,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 9.723,
+            "cumtime_ms": 10209.175
+          },
+          {
+            "func": "_wrapped_call_impl",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\nn\\modules\\module.py",
+            "line": 1775,
+            "primitive_calls": 12,
+            "total_calls": 7932,
+            "tottime_ms": 6.711,
+            "cumtime_ms": 7104.695
+          },
+          {
+            "func": "_call_impl",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\nn\\modules\\module.py",
+            "line": 1783,
+            "primitive_calls": 12,
+            "total_calls": 7932,
+            "tottime_ms": 12.194,
+            "cumtime_ms": 7104.603
+          },
+          {
+            "func": "gaussian_filter",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 757,
+            "primitive_calls": 61053,
+            "total_calls": 61053,
+            "tottime_ms": 196.399,
+            "cumtime_ms": 6863.991
+          },
+          {
+            "func": "_fourier_4x_subpixel_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 433,
+            "primitive_calls": 5537,
+            "total_calls": 5537,
+            "tottime_ms": 478.496,
+            "cumtime_ms": 6385.601
+          },
+          {
+            "func": "binary_fill_holes",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 1083,
+            "primitive_calls": 47002,
+            "total_calls": 47002,
+            "tottime_ms": 135.354,
+            "cumtime_ms": 6081.062
+          },
+          {
+            "func": "_ureduce",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 3827,
+            "primitive_calls": 157207,
+            "total_calls": 157207,
+            "tottime_ms": 234.748,
+            "cumtime_ms": 6030.902
+          },
+          {
+            "func": "gaussian_filter1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 687,
+            "primitive_calls": 122118,
+            "total_calls": 122118,
+            "tottime_ms": 149.962,
+            "cumtime_ms": 6006.24
+          },
+          {
+            "func": "binary_dilation",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 407,
+            "primitive_calls": 47002,
+            "total_calls": 47002,
+            "tottime_ms": 148.22,
+            "cumtime_ms": 5912.686
+          },
+          {
+            "func": "synchronize",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\torch\\cuda\\__init__.py",
+            "line": 1152,
+            "primitive_calls": 344,
+            "total_calls": 344,
+            "tottime_ms": 1.594,
+            "cumtime_ms": 5408.92
+          },
+          {
+            "func": "<method 'get' of 'cupy._core.core._ndarray_base' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 14346,
+            "total_calls": 14346,
+            "tottime_ms": 5380.223,
+            "cumtime_ms": 5406.434
+          },
+          {
+            "func": "<built-in method torch._C._cuda_synchronize>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 344,
+            "total_calls": 344,
+            "tottime_ms": 5401.634,
+            "cumtime_ms": 5401.634
+          },
+          {
+            "func": "_binary_erosion",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_morphology.py",
+            "line": 216,
+            "primitive_calls": 47014,
+            "total_calls": 47014,
+            "tottime_ms": 324.62,
+            "cumtime_ms": 5258.964
+          },
+          {
+            "func": "propagate_layers_device",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 394,
+            "primitive_calls": 24958,
+            "total_calls": 24958,
+            "tottime_ms": 189.235,
+            "cumtime_ms": 5196.795
+          },
+          {
+            "func": "correlate1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 555,
+            "primitive_calls": 122118,
+            "total_calls": 122118,
+            "tottime_ms": 265.847,
+            "cumtime_ms": 5037.429
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.correlate1d>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 122118,
+            "total_calls": 122118,
+            "tottime_ms": 4474.983,
+            "cumtime_ms": 4474.983
+          },
+          {
+            "func": "median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 3914,
+            "primitive_calls": 150469,
+            "total_calls": 150469,
+            "tottime_ms": 86.919,
+            "cumtime_ms": 3995.957
+          },
+          {
+            "func": "propagate_field_batches_device",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 412,
+            "primitive_calls": 8870,
+            "total_calls": 8870,
+            "tottime_ms": 764.367,
+            "cumtime_ms": 3870.782
+          },
+          {
+            "func": "_median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4003,
+            "primitive_calls": 150469,
+            "total_calls": 150469,
+            "tottime_ms": 526.623,
+            "cumtime_ms": 3662.068
+          },
+          {
+            "func": "_raw_fftnd",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 741,
+            "primitive_calls": 11058,
+            "total_calls": 11058,
+            "tottime_ms": 37.129,
+            "cumtime_ms": 3595.696
+          },
+          {
+            "func": "_raw_fft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 58,
+            "primitive_calls": 22116,
+            "total_calls": 22116,
+            "tottime_ms": 3415.295,
+            "cumtime_ms": 3426.038
+          },
+          {
+            "func": "ifft2",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 1144,
+            "primitive_calls": 5529,
+            "total_calls": 5529,
+            "tottime_ms": 3.586,
+            "cumtime_ms": 3254.947
+          },
+          {
+            "func": "ifft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 219,
+            "primitive_calls": 11058,
+            "total_calls": 11058,
+            "tottime_ms": 7.409,
+            "cumtime_ms": 3181.262
+          },
+          {
+            "func": "save",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\PIL\\Image.py",
+            "line": 2592,
+            "primitive_calls": 60,
+            "total_calls": 60,
+            "tottime_ms": 1.216,
+            "cumtime_ms": 2817.88
+          },
+          {
+            "func": "_save",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\PIL\\PngImagePlugin.py",
+            "line": 1328,
+            "primitive_calls": 60,
+            "total_calls": 60,
+            "tottime_ms": 1.369,
+            "cumtime_ms": 2789.656
+          },
+          {
+            "func": "_save",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\PIL\\ImageFile.py",
+            "line": 644,
+            "primitive_calls": 60,
+            "total_calls": 60,
+            "tottime_ms": 0.476,
+            "cumtime_ms": 2785.407
+          },
+          {
+            "func": "_encode_tile",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\PIL\\ImageFile.py",
+            "line": 672,
+            "primitive_calls": 60,
+            "total_calls": 60,
+            "tottime_ms": 1.58,
+            "cumtime_ms": 2784.571
+          },
+          {
+            "func": "<method 'encode' of 'ImagingEncoder' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 3560,
+            "total_calls": 3560,
+            "tottime_ms": 2747.273,
+            "cumtime_ms": 2747.273
+          },
+          {
+            "func": "<method 'partition' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 157207,
+            "total_calls": 157207,
+            "tottime_ms": 2619.143,
+            "cumtime_ms": 2619.143
+          },
+          {
+            "func": "export_all_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_all_focus.py",
+            "line": 207,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 8.645,
+            "cumtime_ms": 2603.47
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion2>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 47014,
+            "total_calls": 47014,
+            "tottime_ms": 2579.894,
+            "cumtime_ms": 2579.894
+          }
+        ],
+        "by_tottime": [
+          {
+            "func": "score",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 126,
+            "primitive_calls": 21168,
+            "total_calls": 21168,
+            "tottime_ms": 34507.807,
+            "cumtime_ms": 42062.153
+          },
+          {
+            "func": "<built-in method torch._C._cuda_synchronize>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 344,
+            "total_calls": 344,
+            "tottime_ms": 5401.634,
+            "cumtime_ms": 5401.634
+          },
+          {
+            "func": "<method 'get' of 'cupy._core.core._ndarray_base' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 14346,
+            "total_calls": 14346,
+            "tottime_ms": 5380.223,
+            "cumtime_ms": 5406.434
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.correlate1d>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 122118,
+            "total_calls": 122118,
+            "tottime_ms": 4474.983,
+            "cumtime_ms": 4474.983
+          },
+          {
+            "func": "_raw_fft",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\fft\\_pocketfft.py",
+            "line": 58,
+            "primitive_calls": 22116,
+            "total_calls": 22116,
+            "tottime_ms": 3415.295,
+            "cumtime_ms": 3426.038
+          },
+          {
+            "func": "<method 'encode' of 'ImagingEncoder' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 3560,
+            "total_calls": 3560,
+            "tottime_ms": 2747.273,
+            "cumtime_ms": 2747.273
+          },
+          {
+            "func": "<method 'partition' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 157207,
+            "total_calls": 157207,
+            "tottime_ms": 2619.143,
+            "cumtime_ms": 2619.143
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion2>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 47014,
+            "total_calls": 47014,
+            "tottime_ms": 2579.894,
+            "cumtime_ms": 2579.894
+          },
+          {
+            "func": "segment_seeded_body",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particle_bodies.py",
+            "line": 14,
+            "primitive_calls": 67553,
+            "total_calls": 67553,
+            "tottime_ms": 2447.943,
+            "cumtime_ms": 20579.164
+          },
+          {
+            "func": "<built-in method cupy._core._routines_statistics._median>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 21168,
+            "total_calls": 21168,
+            "tottime_ms": 2045.633,
+            "cumtime_ms": 2406.88
+          },
+          {
+            "func": "<method 'mean' of 'cupy._core.core._ndarray_base' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 63504,
+            "total_calls": 63504,
+            "tottime_ms": 1893.505,
+            "cumtime_ms": 2257.777
+          },
+          {
+            "func": "label",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_measurements.py",
+            "line": 43,
+            "primitive_calls": 47826,
+            "total_calls": 47826,
+            "tottime_ms": 1587.526,
+            "cumtime_ms": 2221.654
+          },
+          {
+            "func": "<built-in method torch.tensor>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 28,
+            "total_calls": 28,
+            "tottime_ms": 1563.691,
+            "cumtime_ms": 1563.691
+          },
+          {
+            "func": "<built-in method scipy.ndimage._nd_image.binary_erosion>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 47014,
+            "total_calls": 47014,
+            "tottime_ms": 1530.94,
+            "cumtime_ms": 1530.94
+          },
+          {
+            "func": "<GaussianBlur>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 48,
+            "total_calls": 48,
+            "tottime_ms": 1127.018,
+            "cumtime_ms": 1127.018
+          },
+          {
+            "func": "empty",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\cupy\\_creation\\basic.py",
+            "line": 15,
+            "primitive_calls": 574882,
+            "total_calls": 574882,
+            "tottime_ms": 1123.524,
+            "cumtime_ms": 1123.524
+          },
+          {
+            "func": "_transfer",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 291,
+            "primitive_calls": 17187,
+            "total_calls": 17187,
+            "tottime_ms": 866.485,
+            "cumtime_ms": 905.776
+          },
+          {
+            "func": "__getitem__",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_index_tricks_impl.py",
+            "line": 146,
+            "primitive_calls": 73830,
+            "total_calls": 73830,
+            "tottime_ms": 784.572,
+            "cumtime_ms": 974.094
+          },
+          {
+            "func": "_sampling_mask",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 271,
+            "primitive_calls": 24909,
+            "total_calls": 24909,
+            "tottime_ms": 777.161,
+            "cumtime_ms": 780.615
+          },
+          {
+            "func": "propagate_field_batches_device",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 412,
+            "primitive_calls": 8870,
+            "total_calls": 8870,
+            "tottime_ms": 764.367,
+            "cumtime_ms": 3870.782
+          },
+          {
+            "func": "<method 'sum' of 'cupy._core.core._ndarray_base' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 42384,
+            "total_calls": 42384,
+            "tottime_ms": 742.693,
+            "cumtime_ms": 759.799
+          },
+          {
+            "func": "_to_quantity_device",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\propagation.py",
+            "line": 305,
+            "primitive_calls": 24897,
+            "total_calls": 24897,
+            "tottime_ms": 661.0,
+            "cumtime_ms": 1081.309
+          },
+          {
+            "func": "<method 'reduce' of 'numpy.ufunc' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 761545,
+            "total_calls": 761545,
+            "tottime_ms": 621.898,
+            "cumtime_ms": 621.898
+          },
+          {
+            "func": "_feret_diameters_px",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particles.py",
+            "line": 275,
+            "primitive_calls": 925,
+            "total_calls": 925,
+            "tottime_ms": 559.84,
+            "cumtime_ms": 1957.568
+          },
+          {
+            "func": "_mean",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\_core\\_methods.py",
+            "line": 115,
+            "primitive_calls": 169194,
+            "total_calls": 169194,
+            "tottime_ms": 536.55,
+            "cumtime_ms": 987.865
+          },
+          {
+            "func": "_median",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\numpy\\lib\\_function_base_impl.py",
+            "line": 4003,
+            "primitive_calls": 150469,
+            "total_calls": 150469,
+            "tottime_ms": 526.623,
+            "cumtime_ms": 3662.068
+          },
+          {
+            "func": "_fourier_4x_subpixel_metrics",
+            "file": "E:\\processing program\\depth reconstruction\\pod_attention_inference.py",
+            "line": 433,
+            "primitive_calls": 5537,
+            "total_calls": 5537,
+            "tottime_ms": 478.496,
+            "cumtime_ms": 6385.601
+          },
+          {
+            "func": "propagation_residual_v4_gpu",
+            "file": "E:\\processing program\\combustion foc\\hybrid_ablation\\multimag_v4_phys\\v4_features.py",
+            "line": 116,
+            "primitive_calls": 24,
+            "total_calls": 24,
+            "tottime_ms": 476.574,
+            "cumtime_ms": 644.052
+          },
+          {
+            "func": "scan_curves",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 148,
+            "primitive_calls": 10608,
+            "total_calls": 10608,
+            "tottime_ms": 466.417,
+            "cumtime_ms": 47559.02
+          },
+          {
+            "func": "<method 'sort' of 'numpy.ndarray' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 7675,
+            "total_calls": 7675,
+            "tottime_ms": 454.745,
+            "cumtime_ms": 454.745
+          },
+          {
+            "func": "normalize_for_save",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\output.py",
+            "line": 105,
+            "primitive_calls": 114,
+            "total_calls": 114,
+            "tottime_ms": 435.679,
+            "cumtime_ms": 1148.305
+          },
+          {
+            "func": "cross",
+            "file": "E:\\processing program\\depth reconstruction\\holography_core\\particles.py",
+            "line": 292,
+            "primitive_calls": 1651390,
+            "total_calls": 1651390,
+            "tottime_ms": 433.408,
+            "cumtime_ms": 433.408
+          },
+          {
+            "func": "measure_at_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 413,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 426.441,
+            "cumtime_ms": 35924.803
+          },
+          {
+            "func": "<built-in method builtins.isinstance>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 3056573,
+            "total_calls": 3065076,
+            "tottime_ms": 416.949,
+            "cumtime_ms": 649.521
+          },
+          {
+            "func": "refine_targets",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 171,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 412.19,
+            "cumtime_ms": 43885.075
+          },
+          {
+            "func": "map_coordinates",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\cupyx\\scipy\\ndimage\\_interpolation.py",
+            "line": 254,
+            "primitive_calls": 21180,
+            "total_calls": 21180,
+            "tottime_ms": 406.406,
+            "cumtime_ms": 590.726
+          },
+          {
+            "func": "_gaussian_kernel1d",
+            "file": "E:\\processing program\\venv\\Lib\\site-packages\\scipy\\ndimage\\_filters.py",
+            "line": 656,
+            "primitive_calls": 122118,
+            "total_calls": 122118,
+            "tottime_ms": 405.458,
+            "cumtime_ms": 655.766
+          },
+          {
+            "func": "<method 'item' of 'torch._C.TensorBase' objects>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 360,
+            "total_calls": 360,
+            "tottime_ms": 390.992,
+            "cumtime_ms": 390.992
+          },
+          {
+            "func": "<built-in method torch._C._linalg.linalg_eigh>",
+            "file": "~",
+            "line": 0,
+            "primitive_calls": 38,
+            "total_calls": 38,
+            "tottime_ms": 365.378,
+            "cumtime_ms": 365.378
+          },
+          {
+            "func": "search_focus",
+            "file": "E:\\processing program\\depth reconstruction\\hybrid_physical_focus.py",
+            "line": 189,
+            "primitive_calls": 12,
+            "total_calls": 12,
+            "tottime_ms": 364.385,
+            "cumtime_ms": 49562.374
+          }
+        ]
+      },
+      "cprofile_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\mgcf4_12f_particles.prof",
+      "frozen_particles_csv": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\frozen_reference\\mgcf4_12f_particles_particles_ref.csv",
+      "frozen_particles_csv_sha256": "c6e9348923ef835b8c188a3d13d4af61a33f3abaafdc4efae93ce14b8ee24736",
+      "per_frame": [
+        {
+          "frame_index": 1,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1735.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 930.762,
+          "particle_count": 344,
+          "sized_particle_count": 80,
+          "d10_um": 19.74174400213224,
+          "d50_um": 46.85538021760734,
+          "d90_um": 107.28102459986559,
+          "mean_diameter_um": 71.05860472845927,
+          "duplicate_boxes_merged": 5,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b43f8131414dfea524bca0724b7523ea84ab713e443d9bfa76a4542b220deb5b",
+          "all_focus_clean_sha256": "9f65af519ad6527f9107e45894e3694a9ae1af5393ed1f8af082e0816fed41a3"
+        },
+        {
+          "frame_index": 2,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1736.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 917.882,
+          "particle_count": 347,
+          "sized_particle_count": 59,
+          "d10_um": 28.546713835971598,
+          "d50_um": 57.158723851113514,
+          "d90_um": 141.1479457714444,
+          "mean_diameter_um": 75.4267220310486,
+          "duplicate_boxes_merged": 2,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "8cc5da223746532d02e8490c2c0705382ea8bae178f350b4c8388b0be4f5f24c",
+          "all_focus_clean_sha256": "71b512e7cb8382aa5fc3a09783362feeed4f2823cada2ae2821e466a2f1c3779"
+        },
+        {
+          "frame_index": 3,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1737.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 982.373,
+          "particle_count": 349,
+          "sized_particle_count": 55,
+          "d10_um": 18.41301364831114,
+          "d50_um": 43.9788002300473,
+          "d90_um": 120.32969664567807,
+          "mean_diameter_um": 61.99975651818458,
+          "duplicate_boxes_merged": 1,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "88fdf0b861642d08b374b3434ac95270fbcf766d290e5f89e617cd5adc05daab",
+          "all_focus_clean_sha256": "6044f1352a8cc0a4402756ea036a380ce1c916579e55c71f1ab2bd5699ba6e09"
+        },
+        {
+          "frame_index": 4,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1738.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 943.955,
+          "particle_count": 346,
+          "sized_particle_count": 67,
+          "d10_um": 24.83476316512648,
+          "d50_um": 54.82472193549936,
+          "d90_um": 137.17597439338127,
+          "mean_diameter_um": 73.73819074259859,
+          "duplicate_boxes_merged": 4,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "e0d44af476bfff06dea827b702875c77397ac580aa9245c2e8f9895ea8133665",
+          "all_focus_clean_sha256": "b8cad6ab7c1d5d7971538872330e31e4d5ec4cdd07dfcb330995e9d2eae79b51"
+        },
+        {
+          "frame_index": 5,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1739.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 959.471,
+          "particle_count": 349,
+          "sized_particle_count": 63,
+          "d10_um": 25.250236124542003,
+          "d50_um": 71.75639808801482,
+          "d90_um": 181.97899589776085,
+          "mean_diameter_um": 84.07918838872779,
+          "duplicate_boxes_merged": 1,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "7a3f931cdc15a98696019dd945c1a340b7e73209f6315eb514aaa5a2fab0ed4c",
+          "all_focus_clean_sha256": "44058b0ea9560b8fc4ee9fda0bfde4d054763a9ad479bed8df3641b99b6ca7b3"
+        },
+        {
+          "frame_index": 6,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1740.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 920.719,
+          "particle_count": 347,
+          "sized_particle_count": 82,
+          "d10_um": 25.147967026856374,
+          "d50_um": 66.00038250957176,
+          "d90_um": 175.4463174781594,
+          "mean_diameter_um": 86.02572718029602,
+          "duplicate_boxes_merged": 2,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "09dfa22b177f127bf8c0b2f6f2402071f8d24060eb6c1b81d6bca70382326c42",
+          "all_focus_clean_sha256": "bcbecb359fc2e511b63439d402ba0b27fb2704fd2c2a59d66019a6c5283cd9cd"
+        },
+        {
+          "frame_index": 7,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1741.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 937.325,
+          "particle_count": 347,
+          "sized_particle_count": 64,
+          "d10_um": 29.44657364478074,
+          "d50_um": 60.053925483322004,
+          "d90_um": 163.77353355253433,
+          "mean_diameter_um": 79.90449798671048,
+          "duplicate_boxes_merged": 1,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "bf50049e9a919087748894c1273d5d82fd8f54f37d116b7bde471c505bf31a65",
+          "all_focus_clean_sha256": "54ed7896e131405732bb4981f8cf4ceff172f77226d03b86e1026069a2dbe9c7"
+        },
+        {
+          "frame_index": 8,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1742.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 964.937,
+          "particle_count": 346,
+          "sized_particle_count": 56,
+          "d10_um": 23.33179770762211,
+          "d50_um": 61.65248574116672,
+          "d90_um": 155.90097724124342,
+          "mean_diameter_um": 77.91362924514156,
+          "duplicate_boxes_merged": 2,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "ae290962bbff5c692a2592d15d873af546d2ea18b6155967cfc1640a66ad1512",
+          "all_focus_clean_sha256": "0651604448f7afd078b8773fb71f0a81ee477c203e2196aa7e51e31697b937bc"
+        },
+        {
+          "frame_index": 9,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1743.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 956.317,
+          "particle_count": 346,
+          "sized_particle_count": 62,
+          "d10_um": 23.786055139051577,
+          "d50_um": 49.03672203812016,
+          "d90_um": 132.28868751640525,
+          "mean_diameter_um": 68.00867983146999,
+          "duplicate_boxes_merged": 4,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "76ed08e38e9b24459f067cc5ef73464e06f6885a4ad3949116c2612864fa5737",
+          "all_focus_clean_sha256": "497f4817fd0b5d94e6a072e989155d6823666debe674ff83af2950ca6779875d"
+        },
+        {
+          "frame_index": 10,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1744.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 936.675,
+          "particle_count": 348,
+          "sized_particle_count": 57,
+          "d10_um": 26.85745709612053,
+          "d50_um": 50.09139585834149,
+          "d90_um": 106.38997702807107,
+          "mean_diameter_um": 61.20932583281987,
+          "duplicate_boxes_merged": 0,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "5a984212760d0bb0ded855375a0006dd028b0aea85f029b4ec368c4ef7c5b65b",
+          "all_focus_clean_sha256": "774b040233feeb61c1bcd21252144d9b7cfa97f97df06ac95a92aba88cff7476"
+        },
+        {
+          "frame_index": 11,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1745.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 968.716,
+          "particle_count": 349,
+          "sized_particle_count": 53,
+          "d10_um": 30.41598454508098,
+          "d50_um": 62.82261227013507,
+          "d90_um": 148.84021776971758,
+          "mean_diameter_um": 77.02566548676543,
+          "duplicate_boxes_merged": 0,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b06584c88a1f863090155e2a30065a77116abc88152be31f30c354655e35af92",
+          "all_focus_clean_sha256": "060b46dcc92b864fd3847f464d657b50d0fa3b6f8754d85c4e115c25ec44095c"
+        },
+        {
+          "frame_index": 12,
+          "source_image": "E:\\Lab_data\\1104_千眼狼_s15_neo25\\1104-5-MgCF4\\MgCF4-1746.tiff",
+          "temporal_state": "v4_pga_protected_pod4_learnable_gate",
+          "coarse_ms": 977.101,
+          "particle_count": 342,
+          "sized_particle_count": 58,
+          "d10_um": 26.757228625595513,
+          "d50_um": 63.956418299304474,
+          "d90_um": 173.7868364999049,
+          "mean_diameter_um": 85.75049674833058,
+          "duplicate_boxes_merged": 5,
+          "v4_pga_mode": "v4_pga_protected_pod4_learnable_gate",
+          "v4_pga_ref_count": 9,
+          "all_focus_sha256": "b9ca4ec73863e1ee1bad651c3eb9422784a2955b001331689ace48717acade4f",
+          "all_focus_clean_sha256": "f8dfb0cc43f6dc4b835d505d1d988cfb13f29326817b4a1372368016c7ad0f66"
+        }
+      ]
+    },
+    "gate2_full200_v6": {
+      "npz_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\frozen_reference\\gate2_full200_reference.npz",
+      "npz_sha256": "31d2415810eade4fd93e3077c84c6d6fac7a7995898e13b9455086eeb52753bb",
+      "json_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw00_baseline\\frozen_reference\\gate2_full200_reference.json",
+      "groups": {
+        "CF2": {
+          "clip_id": "test_CF2_000",
+          "target_offset": 6,
+          "target_path": "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+6.png",
+          "target_sha256": "f99ed9c16f7381504b2612210b86d99ebf53ae7fb1def8bf2d7df8ff9255bd02",
+          "ref_offsets": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            8,
+            9,
+            10,
+            11
+          ],
+          "ref_paths": [
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f0.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f1.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f2.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f3.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f4.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+8.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+9.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+10.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+11.png"
+          ],
+          "magnification": 2.08,
+          "pitch_um": 9.615384615384615,
+          "image_hw": [
+            1024,
+            1280
+          ],
+          "n_candidates": 350,
+          "mode": "v4_pga_protected_pod4_learnable_gate",
+          "background_status": {
+            "static": "static",
+            "pod": "repaired_pod4"
+          },
+          "steady_wall_ms": 807.49,
+          "peak_vram_allocated_mb": 8182.17,
+          "peak_vram_reserved_mb": 11588.0,
+          "focus_attn_sha256": "0faef475cad2881447d0390f4cb7b911fb5cfb168a9525e9e12009c3c68e05e5",
+          "focus_attn_min": 0.076961,
+          "focus_attn_max": 0.880355,
+          "focus_attn_mean": 0.098087,
+          "top5_candidates": [
+            [
+              798.63672,
+              354.62109,
+              57.72217,
+              0.97024
+            ],
+            [
+              357.66797,
+              701.50781,
+              62.91504,
+              0.96538
+            ],
+            [
+              111.23438,
+              732.41016,
+              35.83008,
+              0.96323
+            ],
+            [
+              1202.57031,
+              307.07812,
+              78.33984,
+              0.95186
+            ],
+            [
+              65.1084,
+              601.44922,
+              82.39929,
+              0.95041
+            ]
+          ],
+          "stages": {
+            "stage.v4_dual_pga_predict": {
+              "calls": 1,
+              "total_ms": 807.475,
+              "mean_ms": 807.475,
+              "median_ms": 807.475,
+              "min_ms": 807.475,
+              "max_ms": 807.475,
+              "cuda_total_ms": 807.441,
+              "cuda_mean_ms": 807.441,
+              "cuda_median_ms": 807.441
+            },
+            "sub.v4_pga_net_forward": {
+              "calls": 1,
+              "total_ms": 571.628,
+              "mean_ms": 571.628,
+              "median_ms": 571.628,
+              "min_ms": 571.628,
+              "max_ms": 571.628,
+              "cuda_total_ms": 571.575,
+              "cuda_mean_ms": 571.575,
+              "cuda_median_ms": 571.575
+            },
+            "sub.estimate_bg_method_B1": {
+              "calls": 1,
+              "total_ms": 74.755,
+              "mean_ms": 74.755,
+              "median_ms": 74.755,
+              "min_ms": 74.755,
+              "max_ms": 74.755,
+              "cuda_total_ms": 74.714,
+              "cuda_mean_ms": 74.714,
+              "cuda_median_ms": 74.714
+            },
+            "sub.v4_arm_features": {
+              "calls": 2,
+              "total_ms": 53.779,
+              "mean_ms": 26.89,
+              "median_ms": 26.89,
+              "min_ms": 26.841,
+              "max_ms": 26.938,
+              "cuda_total_ms": 53.726,
+              "cuda_mean_ms": 26.863,
+              "cuda_median_ms": 26.863
+            },
+            "sub.spatial_features_v4_gpu": {
+              "calls": 1,
+              "total_ms": 18.472,
+              "mean_ms": 18.472,
+              "median_ms": 18.472,
+              "min_ms": 18.472,
+              "max_ms": 18.472,
+              "cuda_total_ms": 18.391,
+              "cuda_mean_ms": 18.391,
+              "cuda_median_ms": 18.391
+            },
+            "sub.decode_phys_deform_v2": {
+              "calls": 1,
+              "total_ms": 4.176,
+              "mean_ms": 4.176,
+              "median_ms": 4.176,
+              "min_ms": 4.176,
+              "max_ms": 4.176,
+              "cuda_total_ms": 4.118,
+              "cuda_mean_ms": 4.118,
+              "cuda_median_ms": 4.118
+            },
+            "sub.build_bg_phys_4ch_s2": {
+              "calls": 2,
+              "total_ms": 0.466,
+              "mean_ms": 0.233,
+              "median_ms": 0.233,
+              "min_ms": 0.205,
+              "max_ms": 0.261,
+              "cuda_total_ms": 0.399,
+              "cuda_mean_ms": 0.2,
+              "cuda_median_ms": 0.2
+            }
+          }
+        },
+        "CF3": {
+          "clip_id": "test_CF3_000",
+          "target_offset": 1,
+          "target_path": "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f1.png",
+          "target_sha256": "4ec93841363a529b44daae454085c3d8bdd6ffd9c374c12bb40c3fe04bf650ce",
+          "ref_offsets": [
+            -5,
+            -4,
+            -3,
+            -2,
+            -1,
+            3,
+            4,
+            5,
+            6
+          ],
+          "ref_paths": [
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-5.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-4.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-3.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-2.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-1.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f3.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f4.png",
+            "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f5.png",
+            "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o+6.png"
+          ],
+          "magnification": 3.15,
+          "pitch_um": 6.34920634920635,
+          "image_hw": [
+            1024,
+            1280
+          ],
+          "n_candidates": 350,
+          "mode": "v4_pga_protected_pod4_learnable_gate",
+          "background_status": {
+            "static": "static",
+            "pod": "repaired_pod4"
+          },
+          "steady_wall_ms": 801.637,
+          "peak_vram_allocated_mb": 8460.48,
+          "peak_vram_reserved_mb": 11862.0,
+          "focus_attn_sha256": "44bf26ae323ee0cfbaf42d9d2fb74ba5915308d77fe560938835a2960687019d",
+          "focus_attn_min": 0.076961,
+          "focus_attn_max": 0.937434,
+          "focus_attn_mean": 0.102306,
+          "top5_candidates": [
+            [
+              620.9834,
+              138.8418,
+              73.20801,
+              0.96641
+            ],
+            [
+              111.60938,
+              298.79688,
+              72.68066,
+              0.95854
+            ],
+            [
+              437.40625,
+              408.93164,
+              51.68457,
+              0.95728
+            ],
+            [
+              347.34375,
+              741.57812,
+              87.54089,
+              0.95728
+            ],
+            [
+              416.75684,
+              377.0459,
+              92.64221,
+              0.95328
+            ]
+          ],
+          "stages": {
+            "stage.v4_dual_pga_predict": {
+              "calls": 1,
+              "total_ms": 801.621,
+              "mean_ms": 801.621,
+              "median_ms": 801.621,
+              "min_ms": 801.621,
+              "max_ms": 801.621,
+              "cuda_total_ms": 801.588,
+              "cuda_mean_ms": 801.588,
+              "cuda_median_ms": 801.588
+            },
+            "sub.v4_pga_net_forward": {
+              "calls": 1,
+              "total_ms": 571.927,
+              "mean_ms": 571.927,
+              "median_ms": 571.927,
+              "min_ms": 571.927,
+              "max_ms": 571.927,
+              "cuda_total_ms": 571.871,
+              "cuda_mean_ms": 571.871,
+              "cuda_median_ms": 571.871
+            },
+            "sub.estimate_bg_method_B1": {
+              "calls": 1,
+              "total_ms": 73.25,
+              "mean_ms": 73.25,
+              "median_ms": 73.25,
+              "min_ms": 73.25,
+              "max_ms": 73.25,
+              "cuda_total_ms": 73.216,
+              "cuda_mean_ms": 73.216,
+              "cuda_median_ms": 73.216
+            },
+            "sub.v4_arm_features": {
+              "calls": 2,
+              "total_ms": 53.546,
+              "mean_ms": 26.773,
+              "median_ms": 26.773,
+              "min_ms": 26.506,
+              "max_ms": 27.039,
+              "cuda_total_ms": 53.501,
+              "cuda_mean_ms": 26.75,
+              "cuda_median_ms": 26.75
+            },
+            "sub.spatial_features_v4_gpu": {
+              "calls": 1,
+              "total_ms": 14.958,
+              "mean_ms": 14.958,
+              "median_ms": 14.958,
+              "min_ms": 14.958,
+              "max_ms": 14.958,
+              "cuda_total_ms": 14.875,
+              "cuda_mean_ms": 14.875,
+              "cuda_median_ms": 14.875
+            },
+            "sub.decode_phys_deform_v2": {
+              "calls": 1,
+              "total_ms": 4.554,
+              "mean_ms": 4.554,
+              "median_ms": 4.554,
+              "min_ms": 4.554,
+              "max_ms": 4.554,
+              "cuda_total_ms": 4.493,
+              "cuda_mean_ms": 4.493,
+              "cuda_median_ms": 4.493
+            },
+            "sub.build_bg_phys_4ch_s2": {
+              "calls": 2,
+              "total_ms": 0.508,
+              "mean_ms": 0.254,
+              "median_ms": 0.254,
+              "min_ms": 0.221,
+              "max_ms": 0.287,
+              "cuda_total_ms": 0.445,
+              "cuda_mean_ms": 0.223,
+              "cuda_median_ms": 0.223
+            }
+          }
+        },
+        "CF4": {
+          "clip_id": "v3_test_CF4_Case_2_000",
+          "target_offset": 6,
+          "target_path": "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f06.png",
+          "target_sha256": "84bd5c1b94dde19f2b4f859899a76d8919867849dd4043003e7150e646719336",
+          "ref_offsets": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            8,
+            9,
+            10,
+            11
+          ],
+          "ref_paths": [
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f00.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f01.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f02.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f03.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f04.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f08.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f09.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f10.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f11.png"
+          ],
+          "magnification": 5.12,
+          "pitch_um": 3.90625,
+          "image_hw": [
+            1024,
+            1024
+          ],
+          "n_candidates": 350,
+          "mode": "v4_pga_protected_pod4_learnable_gate",
+          "background_status": {
+            "static": "static",
+            "pod": "repaired_pod4"
+          },
+          "steady_wall_ms": 701.97,
+          "peak_vram_allocated_mb": 7337.54,
+          "peak_vram_reserved_mb": 10614.0,
+          "focus_attn_sha256": "b40ede0827eb4b4480f47331986629bce84786467a39a822f4d4a5c5da01bab5",
+          "focus_attn_min": 0.077733,
+          "focus_attn_max": 0.922536,
+          "focus_attn_mean": 0.109857,
+          "top5_candidates": [
+            [
+              901.10742,
+              470.55078,
+              18.53027,
+              0.95598
+            ],
+            [
+              591.125,
+              340.99902,
+              16.91895,
+              0.95465
+            ],
+            [
+              386.96826,
+              108.75977,
+              16.51855,
+              0.94892
+            ],
+            [
+              456.77832,
+              220.45312,
+              22.9541,
+              0.9458
+            ],
+            [
+              261.1748,
+              968.69922,
+              17.43591,
+              0.93902
+            ]
+          ],
+          "stages": {
+            "stage.v4_dual_pga_predict": {
+              "calls": 1,
+              "total_ms": 701.952,
+              "mean_ms": 701.952,
+              "median_ms": 701.952,
+              "min_ms": 701.952,
+              "max_ms": 701.952,
+              "cuda_total_ms": 701.908,
+              "cuda_mean_ms": 701.908,
+              "cuda_median_ms": 701.908
+            },
+            "sub.v4_pga_net_forward": {
+              "calls": 1,
+              "total_ms": 457.19,
+              "mean_ms": 457.19,
+              "median_ms": 457.19,
+              "min_ms": 457.19,
+              "max_ms": 457.19,
+              "cuda_total_ms": 457.116,
+              "cuda_mean_ms": 457.116,
+              "cuda_median_ms": 457.116
+            },
+            "sub.v4_arm_features": {
+              "calls": 2,
+              "total_ms": 93.048,
+              "mean_ms": 46.524,
+              "median_ms": 46.524,
+              "min_ms": 46.467,
+              "max_ms": 46.58,
+              "cuda_total_ms": 92.988,
+              "cuda_mean_ms": 46.494,
+              "cuda_median_ms": 46.494
+            },
+            "sub.estimate_bg_method_B1": {
+              "calls": 1,
+              "total_ms": 61.977,
+              "mean_ms": 61.977,
+              "median_ms": 61.977,
+              "min_ms": 61.977,
+              "max_ms": 61.977,
+              "cuda_total_ms": 61.936,
+              "cuda_mean_ms": 61.936,
+              "cuda_median_ms": 61.936
+            },
+            "sub.spatial_features_v4_gpu": {
+              "calls": 1,
+              "total_ms": 28.448,
+              "mean_ms": 28.448,
+              "median_ms": 28.448,
+              "min_ms": 28.448,
+              "max_ms": 28.448,
+              "cuda_total_ms": 28.36,
+              "cuda_mean_ms": 28.36,
+              "cuda_median_ms": 28.36
+            },
+            "sub.decode_phys_deform_v2": {
+              "calls": 1,
+              "total_ms": 6.724,
+              "mean_ms": 6.724,
+              "median_ms": 6.724,
+              "min_ms": 6.724,
+              "max_ms": 6.724,
+              "cuda_total_ms": 6.644,
+              "cuda_mean_ms": 6.644,
+              "cuda_median_ms": 6.644
+            },
+            "sub.build_bg_phys_4ch_s2": {
+              "calls": 2,
+              "total_ms": 0.562,
+              "mean_ms": 0.281,
+              "median_ms": 0.281,
+              "min_ms": 0.25,
+              "max_ms": 0.312,
+              "cuda_total_ms": 0.504,
+              "cuda_mean_ms": 0.252,
+              "cuda_median_ms": 0.252
+            }
+          }
+        },
+        "M8X": {
+          "clip_id": "v3_test_M8X_Case_2_000",
+          "target_offset": 6,
+          "target_path": "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f06.png",
+          "target_sha256": "c260d2ee4ac8d1ddb21924be9eb193b749c8171aba40269b40ebbc0d5fa81a1c",
+          "ref_offsets": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            8,
+            9,
+            10,
+            11
+          ],
+          "ref_paths": [
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f00.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f01.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f02.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f03.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f04.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f08.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f09.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f10.png",
+            "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f11.png"
+          ],
+          "magnification": 8.0,
+          "pitch_um": 2.5,
+          "image_hw": [
+            1024,
+            1024
+          ],
+          "n_candidates": 350,
+          "mode": "v4_pga_protected_pod4_learnable_gate",
+          "background_status": {
+            "static": "static",
+            "pod": "repaired_pod4"
+          },
+          "steady_wall_ms": 705.8,
+          "peak_vram_allocated_mb": 7792.11,
+          "peak_vram_reserved_mb": 10484.0,
+          "focus_attn_sha256": "3ea7d705528ee9d3b2c3f9cc089367d9116f0e9af7dadd28b5fef8af787cc4e0",
+          "focus_attn_min": 0.078361,
+          "focus_attn_max": 0.938754,
+          "focus_attn_mean": 0.10863,
+          "top5_candidates": [
+            [
+              437.05176,
+              654.82812,
+              23.03467,
+              0.96211
+            ],
+            [
+              310.91211,
+              226.72656,
+              27.00195,
+              0.95328
+            ],
+            [
+              683.05225,
+              130.71875,
+              92.63,
+              0.94738
+            ],
+            [
+              839.12891,
+              876.95898,
+              42.91016,
+              0.94251
+            ],
+            [
+              899.25781,
+              417.08203,
+              62.6709,
+              0.94079
+            ]
+          ],
+          "stages": {
+            "stage.v4_dual_pga_predict": {
+              "calls": 1,
+              "total_ms": 705.781,
+              "mean_ms": 705.781,
+              "median_ms": 705.781,
+              "min_ms": 705.781,
+              "max_ms": 705.781,
+              "cuda_total_ms": 705.741,
+              "cuda_mean_ms": 705.741,
+              "cuda_median_ms": 705.741
+            },
+            "sub.v4_pga_net_forward": {
+              "calls": 1,
+              "total_ms": 456.404,
+              "mean_ms": 456.404,
+              "median_ms": 456.404,
+              "min_ms": 456.404,
+              "max_ms": 456.404,
+              "cuda_total_ms": 456.359,
+              "cuda_mean_ms": 456.359,
+              "cuda_median_ms": 456.359
+            },
+            "sub.v4_arm_features": {
+              "calls": 2,
+              "total_ms": 95.514,
+              "mean_ms": 47.757,
+              "median_ms": 47.757,
+              "min_ms": 47.431,
+              "max_ms": 48.083,
+              "cuda_total_ms": 95.374,
+              "cuda_mean_ms": 47.687,
+              "cuda_median_ms": 47.687
+            },
+            "sub.estimate_bg_method_B1": {
+              "calls": 1,
+              "total_ms": 64.263,
+              "mean_ms": 64.263,
+              "median_ms": 64.263,
+              "min_ms": 64.263,
+              "max_ms": 64.263,
+              "cuda_total_ms": 64.227,
+              "cuda_mean_ms": 64.227,
+              "cuda_median_ms": 64.227
+            },
+            "sub.spatial_features_v4_gpu": {
+              "calls": 1,
+              "total_ms": 29.403,
+              "mean_ms": 29.403,
+              "median_ms": 29.403,
+              "min_ms": 29.403,
+              "max_ms": 29.403,
+              "cuda_total_ms": 29.325,
+              "cuda_mean_ms": 29.325,
+              "cuda_median_ms": 29.325
+            },
+            "sub.decode_phys_deform_v2": {
+              "calls": 1,
+              "total_ms": 4.099,
+              "mean_ms": 4.099,
+              "median_ms": 4.099,
+              "min_ms": 4.099,
+              "max_ms": 4.099,
+              "cuda_total_ms": 4.044,
+              "cuda_mean_ms": 4.044,
+              "cuda_median_ms": 4.044
+            },
+            "sub.build_bg_phys_4ch_s2": {
+              "calls": 2,
+              "total_ms": 0.607,
+              "mean_ms": 0.303,
+              "median_ms": 0.303,
+              "min_ms": 0.236,
+              "max_ms": 0.37,
+              "cuda_total_ms": 0.529,
+              "cuda_mean_ms": 0.264,
+              "cuda_median_ms": 0.264
+            }
+          }
+        }
+      }
+    }
+  }
+}

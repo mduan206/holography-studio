@@ -1,0 +1,73 @@
+{
+  "learned": {
+    "suite": "mgcf4_12f_learned",
+    "wall_total_s": 25.432,
+    "wall_per_frame_s": 2.119,
+    "steady_per_frame_s": 1.848,
+    "one_time_substrate_s": 1.361,
+    "frame0_warmup_excess_s": 1.892,
+    "particle_count": 4104,
+    "sized_particle_count": 1436,
+    "peak_vram_allocated_mb": 8183.97,
+    "lru_hits": 120,
+    "lru_misses": 12,
+    "per_frame_coarse_ms": [
+      2732.8,
+      828.9,
+      873.1,
+      868.1,
+      850.1,
+      812.0,
+      854.4,
+      826.5,
+      820.7,
+      863.5,
+      830.2,
+      820.7
+    ],
+    "parity_pass": true,
+    "csv_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw01_phase1\\runs\\mgcf4_12f_learned\\particle_measurements.csv",
+    "baseline_wall_total_s": 205.634,
+    "speedup_vs_sw00": 8.09
+  },
+  "gate2_full200_v6": {
+    "steady_ms": {
+      "CF2": 742.53,
+      "CF3": 748.71,
+      "CF4": 641.98,
+      "M8X": 688.6
+    },
+    "parity_pass": true
+  },
+  "particles": {
+    "suite": "mgcf4_12f_particles",
+    "wall_total_s": 24.946,
+    "wall_per_frame_s": 2.079,
+    "steady_per_frame_s": 1.979,
+    "one_time_substrate_s": 1.201,
+    "frame0_warmup_excess_s": 0.001,
+    "particle_count": 4160,
+    "sized_particle_count": 756,
+    "peak_vram_allocated_mb": 8185.59,
+    "lru_hits": 120,
+    "lru_misses": 12,
+    "per_frame_coarse_ms": [
+      835.8,
+      839.7,
+      869.5,
+      809.1,
+      823.5,
+      852.1,
+      819.6,
+      820.0,
+      840.0,
+      825.8,
+      831.6,
+      847.0
+    ],
+    "parity_pass": true,
+    "csv_path": "E:\\processing program\\holoresnet_studio\\benchmarks\\sw01_phase1\\runs\\mgcf4_12f_particles\\particle_measurements.csv",
+    "baseline_wall_total_s": 104.113,
+    "speedup_vs_sw00": 4.17
+  }
+}

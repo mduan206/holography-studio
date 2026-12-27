@@ -1,0 +1,240 @@
+{
+  "schema": "hybrid_board_calibration_v1",
+  "lens": "CF3",
+  "geometry": {
+    "nominal_magnification": 3.15,
+    "camera_pixel_um": 20.0,
+    "wavelength_nm": 532.0,
+    "propagation_side": 1
+  },
+  "depth_source": "hybrid_inline_board_propagation",
+  "axial_coordinate": "stage_relative_mm",
+  "axial_fit": "stage-median",
+  "depth_fits": [
+    {
+      "nominal_um": 150,
+      "n": 31,
+      "x_min": 48.20301013645122,
+      "x_max": 50.931332197230226,
+      "slope": -1.0965553168327522,
+      "intercept": 55.828123022061675,
+      "r_squared": 0.9982509430167764,
+      "rmse": 0.037406491235864814,
+      "individual_n": 248,
+      "axial_fit": "stage-median",
+      "leave_one_depth_out_rmse_mm": 0.040391210354442576,
+      "individual_leave_one_depth_out_rmse_mm": 0.18852484640428785,
+      "individual_fit_rmse_mm": 0.18813193599990125
+    },
+    {
+      "nominal_um": 250,
+      "n": 31,
+      "x_min": 48.253137937005086,
+      "x_max": 50.864839574511706,
+      "slope": -1.117672893320563,
+      "intercept": 56.868615160677685,
+      "r_squared": 0.9970202786505517,
+      "rmse": 0.048823939615302576,
+      "individual_n": 124,
+      "axial_fit": "stage-median",
+      "leave_one_depth_out_rmse_mm": 0.051966220535473236,
+      "individual_leave_one_depth_out_rmse_mm": 0.40648372603860256,
+      "individual_fit_rmse_mm": 0.4062676311510915
+    },
+    {
+      "nominal_um": 350,
+      "n": 31,
+      "x_min": 48.18321085101567,
+      "x_max": 50.84839175653607,
+      "slope": -1.0537558690795727,
+      "intercept": 53.66392402424628,
+      "r_squared": 0.9661570866521407,
+      "rmse": 0.1645427928482054,
+      "individual_n": 117,
+      "axial_fit": "stage-median",
+      "leave_one_depth_out_rmse_mm": 0.17735164681472249,
+      "individual_leave_one_depth_out_rmse_mm": 0.6102925673958726,
+      "individual_fit_rmse_mm": 0.6068146081339696
+    },
+    {
+      "nominal_um": 500,
+      "n": 31,
+      "x_min": 47.86005107340317,
+      "x_max": 50.585168141231385,
+      "slope": -1.0977735929576315,
+      "intercept": 55.55678196410969,
+      "r_squared": 0.9971141092132909,
+      "rmse": 0.04804906481261955,
+      "individual_n": 88,
+      "axial_fit": "stage-median",
+      "leave_one_depth_out_rmse_mm": 0.050958583134747895,
+      "individual_leave_one_depth_out_rmse_mm": 0.5356646275386581,
+      "individual_fit_rmse_mm": 0.5354480003128026
+    },
+    {
+      "nominal_um": 1000,
+      "n": 31,
+      "x_min": 47.675487283632435,
+      "x_max": 51.2718761191049,
+      "slope": -0.8158194025954809,
+      "intercept": 41.99664981525049,
+      "r_squared": 0.9073376961807474,
+      "rmse": 0.2722679618600066,
+      "individual_n": 124,
+      "axial_fit": "stage-median",
+      "leave_one_depth_out_rmse_mm": 0.28580759611990275,
+      "individual_leave_one_depth_out_rmse_mm": 0.8120364630279882,
+      "individual_fit_rmse_mm": 0.8076867762083003
+    }
+  ],
+  "size_fit": {
+    "n": 8,
+    "x_min": 38.7849117605961,
+    "x_max": 504.771483284075,
+    "slope": 0.9906952873898826,
+    "intercept": 5.487511694038857,
+    "r_squared": 0.9971790583826006,
+    "rmse": 8.167941555342903,
+    "support_min": 33.47394876619479,
+    "support_max": 518.635007643285
+  },
+  "magnification_knots": [
+    {
+      "stage_z_mm": 0.0,
+      "magnification": 3.1534109856442156
+    },
+    {
+      "stage_z_mm": 0.1,
+      "magnification": 3.1516339153505677
+    },
+    {
+      "stage_z_mm": 0.2,
+      "magnification": 3.1475913879494026
+    },
+    {
+      "stage_z_mm": 0.30000000000000004,
+      "magnification": 3.1448395011009462
+    },
+    {
+      "stage_z_mm": 0.4,
+      "magnification": 3.142895542020987
+    },
+    {
+      "stage_z_mm": 0.5,
+      "magnification": 3.1517955085988274
+    },
+    {
+      "stage_z_mm": 0.6000000000000001,
+      "magnification": 3.1515531156193544
+    },
+    {
+      "stage_z_mm": 0.7000000000000001,
+      "magnification": 3.1445965719359243
+    },
+    {
+      "stage_z_mm": 0.8,
+      "magnification": 3.1623618831765383
+    },
+    {
+      "stage_z_mm": 0.9,
+      "magnification": 3.1660638477123273
+    },
+    {
+      "stage_z_mm": 1.0,
+      "magnification": 3.13900401223007
+    },
+    {
+      "stage_z_mm": 1.1,
+      "magnification": 3.1764224291330216
+    },
+    {
+      "stage_z_mm": 1.2000000000000002,
+      "magnification": 3.150260038073643
+    },
+    {
+      "stage_z_mm": 1.3,
+      "magnification": 3.1368940845255247
+    },
+    {
+      "stage_z_mm": 1.4000000000000001,
+      "magnification": 3.1424093643489592
+    },
+    {
+      "stage_z_mm": 1.5,
+      "magnification": 3.1451633774664915
+    },
+    {
+      "stage_z_mm": 1.6,
+      "magnification": 3.1416799567726468
+    },
+    {
+      "stage_z_mm": 1.7000000000000002,
+      "magnification": 3.1413557212635763
+    },
+    {
+      "stage_z_mm": 1.8,
+      "magnification": 3.1617981607690586
+    },
+    {
+      "stage_z_mm": 1.9000000000000001,
+      "magnification": 3.1451633774664915
+    },
+    {
+      "stage_z_mm": 2.0,
+      "magnification": 3.1456491294904128
+    },
+    {
+      "stage_z_mm": 2.1,
+      "magnification": 3.1445965719359243
+    },
+    {
+      "stage_z_mm": 2.2,
+      "magnification": 3.1475104844424826
+    },
+    {
+      "stage_z_mm": 2.3000000000000003,
+      "magnification": 3.1521994554775894
+    },
+    {
+      "stage_z_mm": 2.4000000000000004,
+      "magnification": 3.145325303143097
+    },
+    {
+      "stage_z_mm": 2.5,
+      "magnification": 3.1521186702431296
+    },
+    {
+      "stage_z_mm": 2.6,
+      "magnification": 3.1411935909586375
+    },
+    {
+      "stage_z_mm": 2.7,
+      "magnification": 3.1469441016564144
+    },
+    {
+      "stage_z_mm": 2.8000000000000003,
+      "magnification": 3.1477531887251002
+    },
+    {
+      "stage_z_mm": 2.9000000000000004,
+      "magnification": 3.162200829886058
+    },
+    {
+      "stage_z_mm": 3.0,
+      "magnification": 3.141761010421524
+    }
+  ],
+  "multiscale_proposals": {
+    "scales": [
+      1.0,
+      0.5,
+      0.25
+    ],
+    "weights": "E:\\processing program\\codexing file\\combustion_field_pod_attention_20261130\\ordinary_motion_retrain_20261203\\weights\\yolo26n_p2_140.pt",
+    "sha256": "ae16b63f557943a5e1f126915fc78887ae4d06631639de7f1768d94d250ae88d",
+    "min_box_side_px": 35,
+    "min_score": 0.05,
+    "reference_policy": "physical_only",
+    "confirmed_outline_iou": 0.45
+  }
+}

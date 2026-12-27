@@ -1,0 +1,186 @@
+{
+  "schema": "hybrid_board_calibration_v1",
+  "lens": "CF4",
+  "geometry": {
+    "nominal_magnification": 5.12,
+    "camera_pixel_um": 20.0,
+    "wavelength_nm": 532.0,
+    "propagation_side": 1
+  },
+  "depth_source": "hybrid_inline_board_propagation",
+  "axial_coordinate": "stage_relative_mm",
+  "depth_fits": [
+    {
+      "nominal_um": 150,
+      "n": 104,
+      "x_min": 39.646876368346035,
+      "x_max": 41.04131133303642,
+      "slope": -1.291133828120296,
+      "intercept": 52.95718439014071,
+      "r_squared": 0.9944195185794993,
+      "rmse": 0.04139709670249341,
+      "leave_one_depth_out_rmse_mm": 0.04298865970031101
+    },
+    {
+      "nominal_um": 250,
+      "n": 52,
+      "x_min": 39.505243102354854,
+      "x_max": 40.90470473803441,
+      "slope": -1.2545135569974033,
+      "intercept": 51.37408618500384,
+      "r_squared": 0.9893880590826866,
+      "rmse": 0.05708624305502358,
+      "leave_one_depth_out_rmse_mm": 0.060129883647027135
+    },
+    {
+      "nominal_um": 350,
+      "n": 26,
+      "x_min": 39.360027533195364,
+      "x_max": 41.34891839239131,
+      "slope": -0.945416142680048,
+      "intercept": 39.07433988445393,
+      "r_squared": 0.7565350316426735,
+      "rmse": 0.2734338583880471,
+      "leave_one_depth_out_rmse_mm": 0.33113733525401245
+    },
+    {
+      "nominal_um": 500,
+      "n": 77,
+      "x_min": 39.57448222023146,
+      "x_max": 41.55129614994052,
+      "slope": -1.0734643153059884,
+      "intercept": 44.2388815043959,
+      "r_squared": 0.887737955832985,
+      "rmse": 0.1830350832842069,
+      "leave_one_depth_out_rmse_mm": 0.1865538528785602
+    },
+    {
+      "nominal_um": 1000,
+      "n": 26,
+      "x_min": 39.34368623229004,
+      "x_max": 40.88988806457812,
+      "slope": -1.0791456765997591,
+      "intercept": 44.316503396164876,
+      "r_squared": 0.8799159271383556,
+      "rmse": 0.1920333929203699,
+      "leave_one_depth_out_rmse_mm": 0.21446042742841506
+    }
+  ],
+  "size_fit": {
+    "n": 9,
+    "x_min": 22.2819434944099,
+    "x_max": 517.7013434486712,
+    "slope": 0.9595894991262037,
+    "intercept": 3.791030710823016,
+    "r_squared": 0.9972579656355804,
+    "rmse": 8.091372070608868,
+    "support_min": 21.665309283946105,
+    "support_max": 526.981288887305
+  },
+  "magnification_knots": [
+    {
+      "stage_z_mm": 0.0,
+      "magnification": 4.425548550511469
+    },
+    {
+      "stage_z_mm": 0.1,
+      "magnification": 4.42761952095913
+    },
+    {
+      "stage_z_mm": 0.2,
+      "magnification": 4.417831406169362
+    },
+    {
+      "stage_z_mm": 0.3,
+      "magnification": 4.4197907632765565
+    },
+    {
+      "stage_z_mm": 0.4,
+      "magnification": 4.420654909446469
+    },
+    {
+      "stage_z_mm": 0.5,
+      "magnification": 4.4181772382107685
+    },
+    {
+      "stage_z_mm": 0.6,
+      "magnification": 4.414429281354568
+    },
+    {
+      "stage_z_mm": 0.7000000000000001,
+      "magnification": 4.411948113918744
+    },
+    {
+      "stage_z_mm": 0.8,
+      "magnification": 4.407674927826121
+    },
+    {
+      "stage_z_mm": 0.9,
+      "magnification": 4.405478978307243
+    },
+    {
+      "stage_z_mm": 1.0,
+      "magnification": 4.399752804685226
+    },
+    {
+      "stage_z_mm": 1.1,
+      "magnification": 4.4072127135916475
+    },
+    {
+      "stage_z_mm": 1.2,
+      "magnification": 4.406114760455504
+    },
+    {
+      "stage_z_mm": 1.3,
+      "magnification": 4.410043015427476
+    },
+    {
+      "stage_z_mm": 1.4000000000000001,
+      "magnification": 4.4061725542835655
+    },
+    {
+      "stage_z_mm": 1.5,
+      "magnification": 4.415409823446155
+    },
+    {
+      "stage_z_mm": 1.52,
+      "magnification": 4.406056965869367
+    },
+    {
+      "stage_z_mm": 1.54,
+      "magnification": 4.411890395747981
+    },
+    {
+      "stage_z_mm": 1.56,
+      "magnification": 4.413506219208749
+    },
+    {
+      "stage_z_mm": 1.58,
+      "magnification": 4.41662078077353
+    },
+    {
+      "stage_z_mm": 1.6,
+      "magnification": 4.4140831556704105
+    },
+    {
+      "stage_z_mm": 1.62,
+      "magnification": 4.415986511207178
+    },
+    {
+      "stage_z_mm": 1.6400000000000001,
+      "magnification": 4.414429281354568
+    },
+    {
+      "stage_z_mm": 1.6600000000000001,
+      "magnification": 4.419329816227977
+    },
+    {
+      "stage_z_mm": 1.68,
+      "magnification": 4.409869783844754
+    },
+    {
+      "stage_z_mm": 1.7,
+      "magnification": 4.41800432557394
+    }
+  ]
+}

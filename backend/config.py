@@ -1,0 +1,78 @@
+"""Configuration, paths, and presets for HoloResNet Studio backend."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+STUDIO_ROOT = Path(__file__).resolve().parents[1]
+BUNDLED_DEPTH_RECON_ROOT = STUDIO_ROOT / "runtime_bundle" / "depth_reconstruction"
+BUNDLED_CALIBRATION_ROOT = STUDIO_ROOT / "runtime_bundle" / "calibrations"
+
+
+def _resolve_path(env_key: str, *candidates: Path) -> Path:
+    env_val = os.environ.get(env_key)
+    if env_val:
+        return Path(env_val).expanduser().resolve()
+    for cand in candidates:
+        if cand.exists():
+            return cand.resolve()
+    return candidates[-1]
+
+
+# Priority: env override -> self-contained runtime_bundle/ -> legacy workstation path
+DEPTH_RECON_ROOT = _resolve_path(
+    "HOLORESNET_DEPTH_RECON_ROOT",
+    BUNDLED_DEPTH_RECON_ROOT,
+    Path(r"E:\processing program\depth reconstruction"),
+)
+RUNTIME_BUNDLE_ACTIVE = DEPTH_RECON_ROOT == BUNDLED_DEPTH_RECON_ROOT.resolve()
+
+PROC_DATA_ROOT = _resolve_path(
+    "HOLORESNET_PROC_DATA_ROOT",
+    Path(r"E:\Proc_data"),
+    STUDIO_ROOT / "studio_data",
+)
+LAB_DATA_ROOT = _resolve_path(
+    "HOLORESNET_LAB_DATA_ROOT",
+    Path(r"E:\Lab_data"),
+    STUDIO_ROOT,
+)
+CALIBRATION_ROOT = _resolve_path(
+    "HOLORESNET_CALIBRATION_ROOT",
+    Path(r"E:\Proc_data\标定结果文件夹"),
+    BUNDLED_CALIBRATION_ROOT,
+)
+
+DATA_DIR = Path(os.environ.get("HOLORESNET_STUDIO_DATA_DIR", str(STUDIO_ROOT / "studio_data"))).resolve()
+RUNS_DIR = DATA_DIR / "runs"
+DUCKDB_PATH = DATA_DIR / "studio.duckdb"
+
+DEFAULT_HOST = os.environ.get("HOLORESNET_STUDIO_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("HOLORESNET_STUDIO_PORT", "8765"))
+
+# Reserved plug-in ID for Track A TRAIN-007 (HoloResNet v5) once validated & frozen:
+#   "holoresnet_v5_phys"
+SUPPORTED_PIPELINES = (
+    "holoresnet_v4_dual_pga",
+    "holoresnet_v4_raw_only",
+    "holoresnet_b5",
+)
+
+SUPPORTED_OPTICS = ("CF2", "CF3", "CF4", "CF5")
+SUPPORTED_FOCUS_MODES = ("learned", "particles")
+SUPPORTED_SUBSTRATE_MODES = ("auto", "frame", "band", "off")
+IMAGE_EXTENSIONS = (".tif", ".tiff", ".bmp", ".png", ".jpg", ".jpeg")
+
+# Max GPU-resident AngularSpectrumReconstructor instances in the z-slice cache.
+# Each 1280x1024 complex64 spectrum + buffers takes ~45 MB VRAM -> 8 entries ~= 360 MB.
+ZSLICE_CACHE_MAX_ITEMS = int(os.environ.get("HOLORESNET_ZSLICE_CACHE", "8"))
+
+
+def ensure_data_dirs(data_dir: Path | None = None) -> tuple[Path, Path, Path]:
+    base = Path(data_dir).resolve() if data_dir is not None else DATA_DIR
+    runs = base / "runs"
+    db_path = base / "studio.duckdb"
+    base.mkdir(parents=True, exist_ok=True)
+    runs.mkdir(parents=True, exist_ok=True)
+    return base, runs, db_path

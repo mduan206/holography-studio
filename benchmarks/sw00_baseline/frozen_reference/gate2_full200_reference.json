@@ -1,0 +1,634 @@
+{
+  "CF2": {
+    "clip_id": "test_CF2_000",
+    "target_offset": 6,
+    "target_path": "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+6.png",
+    "target_sha256": "f99ed9c16f7381504b2612210b86d99ebf53ae7fb1def8bf2d7df8ff9255bd02",
+    "ref_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      9,
+      10,
+      11
+    ],
+    "ref_paths": [
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f0.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f1.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f2.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f3.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF2_000\\main\\f4.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+8.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+9.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+10.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF2_000\\main\\o+11.png"
+    ],
+    "magnification": 2.08,
+    "pitch_um": 9.615384615384615,
+    "image_hw": [
+      1024,
+      1280
+    ],
+    "n_candidates": 350,
+    "mode": "v4_pga_protected_pod4_learnable_gate",
+    "background_status": {
+      "static": "static",
+      "pod": "repaired_pod4"
+    },
+    "steady_wall_ms": 807.49,
+    "peak_vram_allocated_mb": 8182.17,
+    "peak_vram_reserved_mb": 11588.0,
+    "focus_attn_sha256": "0faef475cad2881447d0390f4cb7b911fb5cfb168a9525e9e12009c3c68e05e5",
+    "focus_attn_min": 0.076961,
+    "focus_attn_max": 0.880355,
+    "focus_attn_mean": 0.098087,
+    "top5_candidates": [
+      [
+        798.63672,
+        354.62109,
+        57.72217,
+        0.97024
+      ],
+      [
+        357.66797,
+        701.50781,
+        62.91504,
+        0.96538
+      ],
+      [
+        111.23438,
+        732.41016,
+        35.83008,
+        0.96323
+      ],
+      [
+        1202.57031,
+        307.07812,
+        78.33984,
+        0.95186
+      ],
+      [
+        65.1084,
+        601.44922,
+        82.39929,
+        0.95041
+      ]
+    ],
+    "stages": {
+      "stage.v4_dual_pga_predict": {
+        "calls": 1,
+        "total_ms": 807.475,
+        "mean_ms": 807.475,
+        "median_ms": 807.475,
+        "min_ms": 807.475,
+        "max_ms": 807.475,
+        "cuda_total_ms": 807.441,
+        "cuda_mean_ms": 807.441,
+        "cuda_median_ms": 807.441
+      },
+      "sub.v4_pga_net_forward": {
+        "calls": 1,
+        "total_ms": 571.628,
+        "mean_ms": 571.628,
+        "median_ms": 571.628,
+        "min_ms": 571.628,
+        "max_ms": 571.628,
+        "cuda_total_ms": 571.575,
+        "cuda_mean_ms": 571.575,
+        "cuda_median_ms": 571.575
+      },
+      "sub.estimate_bg_method_B1": {
+        "calls": 1,
+        "total_ms": 74.755,
+        "mean_ms": 74.755,
+        "median_ms": 74.755,
+        "min_ms": 74.755,
+        "max_ms": 74.755,
+        "cuda_total_ms": 74.714,
+        "cuda_mean_ms": 74.714,
+        "cuda_median_ms": 74.714
+      },
+      "sub.v4_arm_features": {
+        "calls": 2,
+        "total_ms": 53.779,
+        "mean_ms": 26.89,
+        "median_ms": 26.89,
+        "min_ms": 26.841,
+        "max_ms": 26.938,
+        "cuda_total_ms": 53.726,
+        "cuda_mean_ms": 26.863,
+        "cuda_median_ms": 26.863
+      },
+      "sub.spatial_features_v4_gpu": {
+        "calls": 1,
+        "total_ms": 18.472,
+        "mean_ms": 18.472,
+        "median_ms": 18.472,
+        "min_ms": 18.472,
+        "max_ms": 18.472,
+        "cuda_total_ms": 18.391,
+        "cuda_mean_ms": 18.391,
+        "cuda_median_ms": 18.391
+      },
+      "sub.decode_phys_deform_v2": {
+        "calls": 1,
+        "total_ms": 4.176,
+        "mean_ms": 4.176,
+        "median_ms": 4.176,
+        "min_ms": 4.176,
+        "max_ms": 4.176,
+        "cuda_total_ms": 4.118,
+        "cuda_mean_ms": 4.118,
+        "cuda_median_ms": 4.118
+      },
+      "sub.build_bg_phys_4ch_s2": {
+        "calls": 2,
+        "total_ms": 0.466,
+        "mean_ms": 0.233,
+        "median_ms": 0.233,
+        "min_ms": 0.205,
+        "max_ms": 0.261,
+        "cuda_total_ms": 0.399,
+        "cuda_mean_ms": 0.2,
+        "cuda_median_ms": 0.2
+      }
+    }
+  },
+  "CF3": {
+    "clip_id": "test_CF3_000",
+    "target_offset": 1,
+    "target_path": "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f1.png",
+    "target_sha256": "4ec93841363a529b44daae454085c3d8bdd6ffd9c374c12bb40c3fe04bf650ce",
+    "ref_offsets": [
+      -5,
+      -4,
+      -3,
+      -2,
+      -1,
+      3,
+      4,
+      5,
+      6
+    ],
+    "ref_paths": [
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-5.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-4.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-3.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-2.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o-1.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f3.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f4.png",
+      "E:\\Proc_data\\合成全息图\\unified_cf23_residual_training_20261209\\clips\\test_CF3_000\\main\\f5.png",
+      "E:\\Proc_data\\合成全息图\\holores3d_seq12_training_20261215\\clips\\test_CF3_000\\main\\o+6.png"
+    ],
+    "magnification": 3.15,
+    "pitch_um": 6.34920634920635,
+    "image_hw": [
+      1024,
+      1280
+    ],
+    "n_candidates": 350,
+    "mode": "v4_pga_protected_pod4_learnable_gate",
+    "background_status": {
+      "static": "static",
+      "pod": "repaired_pod4"
+    },
+    "steady_wall_ms": 801.637,
+    "peak_vram_allocated_mb": 8460.48,
+    "peak_vram_reserved_mb": 11862.0,
+    "focus_attn_sha256": "44bf26ae323ee0cfbaf42d9d2fb74ba5915308d77fe560938835a2960687019d",
+    "focus_attn_min": 0.076961,
+    "focus_attn_max": 0.937434,
+    "focus_attn_mean": 0.102306,
+    "top5_candidates": [
+      [
+        620.9834,
+        138.8418,
+        73.20801,
+        0.96641
+      ],
+      [
+        111.60938,
+        298.79688,
+        72.68066,
+        0.95854
+      ],
+      [
+        437.40625,
+        408.93164,
+        51.68457,
+        0.95728
+      ],
+      [
+        347.34375,
+        741.57812,
+        87.54089,
+        0.95728
+      ],
+      [
+        416.75684,
+        377.0459,
+        92.64221,
+        0.95328
+      ]
+    ],
+    "stages": {
+      "stage.v4_dual_pga_predict": {
+        "calls": 1,
+        "total_ms": 801.621,
+        "mean_ms": 801.621,
+        "median_ms": 801.621,
+        "min_ms": 801.621,
+        "max_ms": 801.621,
+        "cuda_total_ms": 801.588,
+        "cuda_mean_ms": 801.588,
+        "cuda_median_ms": 801.588
+      },
+      "sub.v4_pga_net_forward": {
+        "calls": 1,
+        "total_ms": 571.927,
+        "mean_ms": 571.927,
+        "median_ms": 571.927,
+        "min_ms": 571.927,
+        "max_ms": 571.927,
+        "cuda_total_ms": 571.871,
+        "cuda_mean_ms": 571.871,
+        "cuda_median_ms": 571.871
+      },
+      "sub.estimate_bg_method_B1": {
+        "calls": 1,
+        "total_ms": 73.25,
+        "mean_ms": 73.25,
+        "median_ms": 73.25,
+        "min_ms": 73.25,
+        "max_ms": 73.25,
+        "cuda_total_ms": 73.216,
+        "cuda_mean_ms": 73.216,
+        "cuda_median_ms": 73.216
+      },
+      "sub.v4_arm_features": {
+        "calls": 2,
+        "total_ms": 53.546,
+        "mean_ms": 26.773,
+        "median_ms": 26.773,
+        "min_ms": 26.506,
+        "max_ms": 27.039,
+        "cuda_total_ms": 53.501,
+        "cuda_mean_ms": 26.75,
+        "cuda_median_ms": 26.75
+      },
+      "sub.spatial_features_v4_gpu": {
+        "calls": 1,
+        "total_ms": 14.958,
+        "mean_ms": 14.958,
+        "median_ms": 14.958,
+        "min_ms": 14.958,
+        "max_ms": 14.958,
+        "cuda_total_ms": 14.875,
+        "cuda_mean_ms": 14.875,
+        "cuda_median_ms": 14.875
+      },
+      "sub.decode_phys_deform_v2": {
+        "calls": 1,
+        "total_ms": 4.554,
+        "mean_ms": 4.554,
+        "median_ms": 4.554,
+        "min_ms": 4.554,
+        "max_ms": 4.554,
+        "cuda_total_ms": 4.493,
+        "cuda_mean_ms": 4.493,
+        "cuda_median_ms": 4.493
+      },
+      "sub.build_bg_phys_4ch_s2": {
+        "calls": 2,
+        "total_ms": 0.508,
+        "mean_ms": 0.254,
+        "median_ms": 0.254,
+        "min_ms": 0.221,
+        "max_ms": 0.287,
+        "cuda_total_ms": 0.445,
+        "cuda_mean_ms": 0.223,
+        "cuda_median_ms": 0.223
+      }
+    }
+  },
+  "CF4": {
+    "clip_id": "v3_test_CF4_Case_2_000",
+    "target_offset": 6,
+    "target_path": "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f06.png",
+    "target_sha256": "84bd5c1b94dde19f2b4f859899a76d8919867849dd4043003e7150e646719336",
+    "ref_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      9,
+      10,
+      11
+    ],
+    "ref_paths": [
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f00.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f01.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f02.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f03.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f04.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f08.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f09.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f10.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_CF4_Case_2_000\\f11.png"
+    ],
+    "magnification": 5.12,
+    "pitch_um": 3.90625,
+    "image_hw": [
+      1024,
+      1024
+    ],
+    "n_candidates": 350,
+    "mode": "v4_pga_protected_pod4_learnable_gate",
+    "background_status": {
+      "static": "static",
+      "pod": "repaired_pod4"
+    },
+    "steady_wall_ms": 701.97,
+    "peak_vram_allocated_mb": 7337.54,
+    "peak_vram_reserved_mb": 10614.0,
+    "focus_attn_sha256": "b40ede0827eb4b4480f47331986629bce84786467a39a822f4d4a5c5da01bab5",
+    "focus_attn_min": 0.077733,
+    "focus_attn_max": 0.922536,
+    "focus_attn_mean": 0.109857,
+    "top5_candidates": [
+      [
+        901.10742,
+        470.55078,
+        18.53027,
+        0.95598
+      ],
+      [
+        591.125,
+        340.99902,
+        16.91895,
+        0.95465
+      ],
+      [
+        386.96826,
+        108.75977,
+        16.51855,
+        0.94892
+      ],
+      [
+        456.77832,
+        220.45312,
+        22.9541,
+        0.9458
+      ],
+      [
+        261.1748,
+        968.69922,
+        17.43591,
+        0.93902
+      ]
+    ],
+    "stages": {
+      "stage.v4_dual_pga_predict": {
+        "calls": 1,
+        "total_ms": 701.952,
+        "mean_ms": 701.952,
+        "median_ms": 701.952,
+        "min_ms": 701.952,
+        "max_ms": 701.952,
+        "cuda_total_ms": 701.908,
+        "cuda_mean_ms": 701.908,
+        "cuda_median_ms": 701.908
+      },
+      "sub.v4_pga_net_forward": {
+        "calls": 1,
+        "total_ms": 457.19,
+        "mean_ms": 457.19,
+        "median_ms": 457.19,
+        "min_ms": 457.19,
+        "max_ms": 457.19,
+        "cuda_total_ms": 457.116,
+        "cuda_mean_ms": 457.116,
+        "cuda_median_ms": 457.116
+      },
+      "sub.v4_arm_features": {
+        "calls": 2,
+        "total_ms": 93.048,
+        "mean_ms": 46.524,
+        "median_ms": 46.524,
+        "min_ms": 46.467,
+        "max_ms": 46.58,
+        "cuda_total_ms": 92.988,
+        "cuda_mean_ms": 46.494,
+        "cuda_median_ms": 46.494
+      },
+      "sub.estimate_bg_method_B1": {
+        "calls": 1,
+        "total_ms": 61.977,
+        "mean_ms": 61.977,
+        "median_ms": 61.977,
+        "min_ms": 61.977,
+        "max_ms": 61.977,
+        "cuda_total_ms": 61.936,
+        "cuda_mean_ms": 61.936,
+        "cuda_median_ms": 61.936
+      },
+      "sub.spatial_features_v4_gpu": {
+        "calls": 1,
+        "total_ms": 28.448,
+        "mean_ms": 28.448,
+        "median_ms": 28.448,
+        "min_ms": 28.448,
+        "max_ms": 28.448,
+        "cuda_total_ms": 28.36,
+        "cuda_mean_ms": 28.36,
+        "cuda_median_ms": 28.36
+      },
+      "sub.decode_phys_deform_v2": {
+        "calls": 1,
+        "total_ms": 6.724,
+        "mean_ms": 6.724,
+        "median_ms": 6.724,
+        "min_ms": 6.724,
+        "max_ms": 6.724,
+        "cuda_total_ms": 6.644,
+        "cuda_mean_ms": 6.644,
+        "cuda_median_ms": 6.644
+      },
+      "sub.build_bg_phys_4ch_s2": {
+        "calls": 2,
+        "total_ms": 0.562,
+        "mean_ms": 0.281,
+        "median_ms": 0.281,
+        "min_ms": 0.25,
+        "max_ms": 0.312,
+        "cuda_total_ms": 0.504,
+        "cuda_mean_ms": 0.252,
+        "cuda_median_ms": 0.252
+      }
+    }
+  },
+  "M8X": {
+    "clip_id": "v3_test_M8X_Case_2_000",
+    "target_offset": 6,
+    "target_path": "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f06.png",
+    "target_sha256": "c260d2ee4ac8d1ddb21924be9eb193b749c8171aba40269b40ebbc0d5fa81a1c",
+    "ref_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      9,
+      10,
+      11
+    ],
+    "ref_paths": [
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f00.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f01.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f02.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f03.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f04.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f08.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f09.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f10.png",
+      "E:\\Proc_data\\合成全息图\\multimag_v3_seq12_20261217\\clips\\v3_test_M8X_Case_2_000\\f11.png"
+    ],
+    "magnification": 8.0,
+    "pitch_um": 2.5,
+    "image_hw": [
+      1024,
+      1024
+    ],
+    "n_candidates": 350,
+    "mode": "v4_pga_protected_pod4_learnable_gate",
+    "background_status": {
+      "static": "static",
+      "pod": "repaired_pod4"
+    },
+    "steady_wall_ms": 705.8,
+    "peak_vram_allocated_mb": 7792.11,
+    "peak_vram_reserved_mb": 10484.0,
+    "focus_attn_sha256": "3ea7d705528ee9d3b2c3f9cc089367d9116f0e9af7dadd28b5fef8af787cc4e0",
+    "focus_attn_min": 0.078361,
+    "focus_attn_max": 0.938754,
+    "focus_attn_mean": 0.10863,
+    "top5_candidates": [
+      [
+        437.05176,
+        654.82812,
+        23.03467,
+        0.96211
+      ],
+      [
+        310.91211,
+        226.72656,
+        27.00195,
+        0.95328
+      ],
+      [
+        683.05225,
+        130.71875,
+        92.63,
+        0.94738
+      ],
+      [
+        839.12891,
+        876.95898,
+        42.91016,
+        0.94251
+      ],
+      [
+        899.25781,
+        417.08203,
+        62.6709,
+        0.94079
+      ]
+    ],
+    "stages": {
+      "stage.v4_dual_pga_predict": {
+        "calls": 1,
+        "total_ms": 705.781,
+        "mean_ms": 705.781,
+        "median_ms": 705.781,
+        "min_ms": 705.781,
+        "max_ms": 705.781,
+        "cuda_total_ms": 705.741,
+        "cuda_mean_ms": 705.741,
+        "cuda_median_ms": 705.741
+      },
+      "sub.v4_pga_net_forward": {
+        "calls": 1,
+        "total_ms": 456.404,
+        "mean_ms": 456.404,
+        "median_ms": 456.404,
+        "min_ms": 456.404,
+        "max_ms": 456.404,
+        "cuda_total_ms": 456.359,
+        "cuda_mean_ms": 456.359,
+        "cuda_median_ms": 456.359
+      },
+      "sub.v4_arm_features": {
+        "calls": 2,
+        "total_ms": 95.514,
+        "mean_ms": 47.757,
+        "median_ms": 47.757,
+        "min_ms": 47.431,
+        "max_ms": 48.083,
+        "cuda_total_ms": 95.374,
+        "cuda_mean_ms": 47.687,
+        "cuda_median_ms": 47.687
+      },
+      "sub.estimate_bg_method_B1": {
+        "calls": 1,
+        "total_ms": 64.263,
+        "mean_ms": 64.263,
+        "median_ms": 64.263,
+        "min_ms": 64.263,
+        "max_ms": 64.263,
+        "cuda_total_ms": 64.227,
+        "cuda_mean_ms": 64.227,
+        "cuda_median_ms": 64.227
+      },
+      "sub.spatial_features_v4_gpu": {
+        "calls": 1,
+        "total_ms": 29.403,
+        "mean_ms": 29.403,
+        "median_ms": 29.403,
+        "min_ms": 29.403,
+        "max_ms": 29.403,
+        "cuda_total_ms": 29.325,
+        "cuda_mean_ms": 29.325,
+        "cuda_median_ms": 29.325
+      },
+      "sub.decode_phys_deform_v2": {
+        "calls": 1,
+        "total_ms": 4.099,
+        "mean_ms": 4.099,
+        "median_ms": 4.099,
+        "min_ms": 4.099,
+        "max_ms": 4.099,
+        "cuda_total_ms": 4.044,
+        "cuda_mean_ms": 4.044,
+        "cuda_median_ms": 4.044
+      },
+      "sub.build_bg_phys_4ch_s2": {
+        "calls": 2,
+        "total_ms": 0.607,
+        "mean_ms": 0.303,
+        "median_ms": 0.303,
+        "min_ms": 0.236,
+        "max_ms": 0.37,
+        "cuda_total_ms": 0.529,
+        "cuda_mean_ms": 0.264,
+        "cuda_median_ms": 0.264
+      }
+    }
+  }
+}
