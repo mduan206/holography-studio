@@ -303,6 +303,10 @@ def build_worker_job_payload(req_dict: dict[str, Any], *, images_override: list[
         "complex_physical_focus": bool(req_dict.get("complex_physical_focus", True)),
         "morph_contour_sizing": bool(req_dict.get("morph_contour_sizing", True)),
         "large_particle_soot_review": req_dict.get("large_particle_soot_review", True),
+        # v4_dual_pga / v4_raw_only / b5 perform their own built-in POD+PGA background modeling
+        # and never consume legacy CF2/CF3 NeuralFlameBackground; disable to avoid unused legacy
+        # checkpoint loading and keep runtime_bundle 100% self-contained across CF2/CF3/CF4/CF5.
+        "neural_flame_pod": False,
         "gpu_device": int(req_dict.get("gpu_device", 0)),
     }
     if req_dict.get("mask_reference"):
