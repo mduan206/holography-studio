@@ -1,8 +1,8 @@
-# HoloResNet Studio (v1.1)
+# HoloResNet Studio (v1.2)
 
 高性能数字全息颗粒三维定位、复数波前精聚焦、全形态定径与可解释诊断科研软件平台（**C++17 / OpenMP / CUDA + FastAPI / DuckDB / Parquet + React / TypeScript / WebGL2 / Three.js / ECharts + Tauri v2**）。
 
-> **自包含仓库**：`runtime_bundle/` 已打包最小必需推理核心、`v4 Dual-PGA / v4 Raw-Only / B5` 三套冻结权重（带 SHA-256 强校验，约 `20.5 MB`）及 `CF2 / CF3 / CF4` 标准镜头标定文件，组员 `git clone` 后按部署文档即可独立运行。
+> **自包含仓库**：`runtime_bundle/` 已打包最小必需推理核心、**`HoloResNet v5 Phys` / `v4 Dual-PGA` / `v4 Raw-Only` / `B5`** 四套冻结权重（带 SHA-256 强校验，约 `27 MB`）及 `CF2 / CF3 / CF4` 标准镜头标定文件，组员 `git clone` 后按部署文档即可独立运行。
 
 ---
 
@@ -10,7 +10,8 @@
 
 | 模块代号 | 核心算法能力 | 已验证收益 | 软件内入口 |
 |---|---|---|---|
-| **定型主干** | `HoloResNet v4 Dual-PGA (step400 EMA) + decode_v3` | `TEST402 mean4 = 82.81%`, `LOWDN48 = 53.13%`, 全 7 组 `slot_gain > 0` | 推理模型管道默认项 |
+| **`HoloResNet v5`** *(v1.2 默认)* | `MultiMagPhysV5Net (step100 EMA)` + `B4_LogBand` + **可平移 5 cm 加密带 / 双带拼接** + 复数脊度干 & 正交条形卷积 | `VAL408 = 84.173`, 5 cm 带 `CF4=86.73% / M8X=74.40%` 且轴向中位误差腰斩 (`0.23–0.28 mm`)；实拍 `Case_1 [50,100]+A3c+S3v2` 有效定径率 **`96.3%`** | 模型管道默认项 + 左侧「v5 深度工作带」选择器 |
+| **`v4 Dual-PGA`** | `v4_dual_pga (step400 EMA) + decode_v3`（冻结基线） | `TEST402 mean4 = 82.81%`, `LOWDN48 = 53.13%`, 全 7 组 `slot_gain > 0` | 模型管道可选切换 |
 | **`ALGO-003`** | 大颗粒防烟炱物理复查器 **`LP-SRV v2`**（`>= 100 μm`） | `Mg_CF3_30` `SMD 164.5 → 100.2 μm`, `TEST402 TPR=97.2%`, `MgCF4 0/24` 误拒 | 左侧开关 + 2D 洋红虚线叠层 + Panel 4 诊断卡 |
 | **`ALGO-004`** | 无截断全幅复数波前级联精对焦 **`A3c`**（`ToG/GoG → Dubois-Tenengrad`, `0–100 mm`） | 对比旧物理扫焦 `med \|ez\|` 降 **`3.4×`** (`0.400 → 0.117 mm`), `P90` 降 **`7.3×`** (`5.669 → 0.780 mm`) | `particles` 模式默认开启 |
 | **`ALGO-005`** | 全形态亚像素复场 FWHM 分割定径 **`S3 v2`** | 有效定径率 **`83.4% → 95.7%`**, `Feret` 误差降 `2.1×`, 扭曲液丝 `<=20%` 达标率 `13.8% → 60.3%` | 随 `ALGO-004` 默认开启 |
@@ -18,7 +19,7 @@
 | **密集场解锁** | Phase A/B 置信度门限 **`K = 600`** 解锁（`b5_score_threshold`） | 突破实拍密集燃烧帧 `K=350` 截断上限，`LOWDN48 K600` 召回 `+8.7 pp` | 左侧「密集场解锁 K=600」开关 |
 | **3D 追踪与复核** | Three.js 等比例球体 + 物理标尺 + 匈牙利 3D 轨迹测速 + 人工加密复查 / 删除 / 框选复算 | 实时计算 `track_id`、`v(x,y,z)`、`ΔD / dD/dt` 及单粒 `0.05 mm` 复检 | 3D 视窗 & 2D 聚焦诊断面板 |
 
-> 注：新一代 **`HoloResNet v5`（`TRAIN-007`）** 目前正在训练验证中，代码与配置已为其预留 `holoresnet_v5_phys` 接入插槽，详见交接文档。
+> `HoloResNet v5`（`TRAIN-007`）已完成验证并正式内置为 v1.2 默认模型，全面兼容 `ALGO-003/004/005`、可解释诊断热图与 3D 轨迹追踪。
 
 ---
 

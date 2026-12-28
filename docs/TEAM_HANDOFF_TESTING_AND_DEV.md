@@ -1,7 +1,7 @@
 # HoloResNet Studio 组员测试与开发交接文档
 
-> **文档版本**：v1.1（2026-12-27）  
-> **维护轨道**：Track C（科学软件工程与 C++/CUDA 加速），同步接入 Track A 最新已验收算法进展  
+> **文档版本**：v1.2（2026-12-28）  
+> **维护轨道**：Track C（科学软件工程与 C++/CUDA 加速），已全面集成 **`HoloResNet v5`** + **`ALGO-003/004/005`**  
 > **适用对象**：接手本软件测试、性能优化、新算法接入与前端/桌面端迭代的实验室组员
 
 ---
@@ -58,7 +58,8 @@ holoresnet_studio/
 
 | 功能开关（前端任务栏） | 对应 API 字段 | 默认值 | 原理与推荐场景 |
 |---|---|---|---|
-| **推理模型管道** | `pipeline` | `holoresnet_v4_dual_pga` | 默认用 `v4 Dual-PGA (step400 EMA)`（9 参考帧动态门控）；单帧孤立图选 `v4_raw_only`；论文历史对照选 `b5` |
+| **推理模型管道** | `pipeline` | `holoresnet_v5_phys` | 默认用 **`v5 Phys (step100 EMA + B4_LogBand)`**；可选切换 `v4 Dual-PGA`（冻结基线）、`v4 Raw-Only`（单帧无参考）、`b5`（历史对照） |
+| **v5 深度工作带** | `v5_band_mode` / `v5_z_min_mm` / `v5_z_max_mm` | `full100` | 仅 `v5` 生效：`full100`（全量 `0–100 mm`）、`band_5cm`（可平移 5 cm 加密带，自动补 2.5–5 mm 保护带并裁边，如 `15–65 / 30–80 / 50–100 mm`，轴向精度翻倍）、`stitch_2band`（双 5 cm 拼接覆盖全 `0–100 mm`） |
 | **聚焦模式** | `physical_focus.mode` | `learned` | `learned`：网络直出三维深度（最快，约 `1.85 s/帧`）；`particles`：启动物理精对焦（最高轴向与定径精度） |
 | **最高保真全幅角谱定径** | `high_fidelity_sizing` | `true` | `learned` 模式下使用与 `ALL_FOCUS` 同源的 `2×` 补零全幅角谱批量传播（`0.10 mm` 分桶 + `±3 px` 暗核对中），彻底修复 `z > 55 mm` 深景深黄框失效；仅做 SW-00 历史基线回归时需关闭 |
 | **复数波前级联精对焦 (`ALGO-004 A3c`)** | `complex_physical_focus` | `true` | `particles` 模式生效；全幅洁净复数波前 `ToG/GoG → Dubois-Tenengrad` 级联精焦（默认覆盖 `0–100 mm`），中位轴向误差 `0.117 mm`、P90 误差降 `7.3×` |
@@ -98,13 +99,8 @@ holoresnet_studio/
 
 ## 4. 下一步开发任务 Backlog（供组员认领）
 
-### P0：接入正在训练的新一代 **`HoloResNet v5` (`TRAIN-007`)**（预计很快冻结）
-当前 Track A 正在训练 `HoloResNet v5`（可平移 5 cm 带 + 逐 slab `fp32` 复数角谱 + 4ch 复数脊度干 + 正交条形卷积 + 原生 `B4_LogBand + PGA`）。待 Track A 验收冻结 `v5_phys_step400_ema.pt` 后，按以下 **5 步标准化接入**：
-1. 将冻结权重拷贝至 `runtime_bundle/depth_reconstruction/holoresnet_b5_weights/`，并在 `hybrid_release.py` 的 `ASSETS` 登记 SHA-256。
-2. 将 `multimag_v5_phys/{v5_features.py,v5_model.py}` 拷贝至 `runtime_bundle/combustion foc/hybrid_ablation/multimag_v5_phys/`，在 `holoresnet_b5.py` 添加 `HoloResNetV5PhysDetector`。
-3. 在 `backend/config.py` 的 `SUPPORTED_PIPELINES` 中追加 `"holoresnet_v5_phys"`。
-4. 在 `backend/inference_engine.py` 的 `WarmModelRegistry` 注册 `WarmV5PhysDetector`（保留 `phys_rel_static` / `phys_rel_pod` 前向 hook 以自动复用 Panel 2 诊断热图）。
-5. 在 `frontend/src/components/JobSidebar.tsx` 的 `PIPELINE_LABELS` 添加显示名，并可选增加「5 cm 偏离焦工作带 `[z_min, z_max]`」参数控件。
+### P0：已完成 ✅ **`HoloResNet v5` (`TRAIN-007`) 全栈部署（v1.2.0）**
+已于 2026-12-28 完成权重打包（`v5_phys_step100_ema.pt`, SHA-256 `1a79662bee8b...`）、`HoloResNetV5PhysDetector` + `WarmV5PhysDetector` 热模型池、`ALGO-003/004/005` 动态 `z_min/z_max` 分层索引对齐、前端「v5 深度工作带」控件及 3 模式 GPU 实测验收（`Case_1/P-002000326.bmp`: `full100 7.94s` / `band[50,100]+A3c+S3v2 96.3% 有效率` / `stitch_2band 5.37s 548 粒`）。
 
 ### P1：将 `ALGO-004` & `ALGO-005` 热点下沉至 C++17 / 融合 CUDA（Phase 4A）
 - **现状**：目前 `ALGO-004 + ALGO-005` 走 PyTorch + OpenCV/SciPy Python 路径（单帧约 `4–6 s`，已快于旧 `A1` 但仍慢于 `core_cpp` 的 `1.9 s`）。

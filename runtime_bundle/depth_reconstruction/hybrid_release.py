@@ -21,8 +21,10 @@ B5_RELEASE = "2026-12-22"
 V4_B5_PIPELINE = "holoresnet_v4_dual_b5"
 V4_PGA_PIPELINE = "holoresnet_v4_dual_pga"
 V4_RAW_PIPELINE = "holoresnet_v4_raw_only"
+V5_PHYS_PIPELINE = "holoresnet_v5_phys"
 V4_B5_RELEASE = "2026-12-24"
-B5_PIPELINES = (B5_PIPELINE, V4_PGA_PIPELINE, V4_RAW_PIPELINE)
+V5_RELEASE = "2026-12-27"
+B5_PIPELINES = (B5_PIPELINE, V4_PGA_PIPELINE, V4_RAW_PIPELINE, V5_PHYS_PIPELINE)
 B5_CANDIDATE_BUDGET = 350
 B5_DECODE_LIMIT = 600
 OVERLAP3D_PIPELINE = "v2_3d20_s2"
@@ -58,6 +60,8 @@ ASSETS = {
                       "a883e2b33990b45970e9f886f696486e93e91ac69c750ceeac53198c5f1f52e8"),
     V4_RAW_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v4_raw_only_step400_ema.pt",
                       "57ce471539552a50481d5b64a7835df9ec47a49f3fa6e2f512794b7251eba604"),
+    V5_PHYS_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_phys_step100_ema.pt",
+                       "1a79662bee8b3d64051cc9e9406bd4021f351a8faa3ab45f34ffd3ebb487edae"),
     "attention": (FOCUS_RELEASE / "weights/augmented_crop_lr0.00050.pt",
                   "34a59ba8aa9bce6df5fc1639637770cc5220de204278e4d071d3e212edbeba22"),
     "radial_yolo": (RANK1_IRREGULAR_RELEASE / "yolo26n_p2_150.pt",

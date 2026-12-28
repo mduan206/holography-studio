@@ -70,6 +70,12 @@ class JobCreateRequest(BaseModel):
     large_particle_soot_review: bool | dict[str, Any] = Field(
         default=True, description="是否启用 ALGO-003 大颗粒防烟炱物理复查器 (LP-SRV v2)"
     )
+    v5_band_mode: Literal["full100", "band_5cm", "stitch_2band"] = Field(
+        default="full100",
+        description="HoloResNet v5 深度工作带模式：full100 (0–100 mm) / band_5cm (可平移 5 cm 加密带) / stitch_2band (双 5 cm 拼接)",
+    )
+    v5_z_min_mm: float = Field(default=0.0, ge=0.0, le=95.0, description="v5 band_5cm 模式工作带下界 (mm)")
+    v5_z_max_mm: float = Field(default=100.0, ge=5.0, le=100.0, description="v5 band_5cm 模式工作带上界 (mm)")
     notes: str | None = None
     tags: list[str] = Field(default_factory=list)
 

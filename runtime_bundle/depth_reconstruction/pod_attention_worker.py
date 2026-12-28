@@ -137,7 +137,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                       export_all_focus, merge_options, merge_particles)
         from hybrid_release import (ASSETS, RADIAL_PIPELINE, RADIAL_PIPELINE_ASSETS, RADIAL_PIPELINES, RADIAL_SPECS,
                                     B5_PIPELINE, B5_PIPELINES, B5_RELEASE, B5_CANDIDATE_BUDGET, B5_DECODE_LIMIT,
-                                    V4_PGA_PIPELINE, V4_RAW_PIPELINE, V4_B5_RELEASE, b5_score_threshold,
+                                    V4_PGA_PIPELINE, V4_RAW_PIPELINE, V4_B5_RELEASE, V5_PHYS_PIPELINE, V5_RELEASE,
+                                    b5_score_threshold,
                                     OVERLAP3D_PIPELINES, OVERLAP3D_RELEASE,
                                     PHYS_DEFORM_PIPELINE, PHYS_DEFORM_RELEASE,
                                     RELEASE, TINY_ASSET_KEYS,
@@ -170,6 +171,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
     use_yolo = single_radial or plate_focus
     b5_v4_dual = hybrid and pipeline == V4_PGA_PIPELINE and not plate_focus
     b5_v4_raw = hybrid and pipeline == V4_RAW_PIPELINE and not plate_focus
+    b5_v5_phys = hybrid and pipeline == V5_PHYS_PIPELINE and not plate_focus
     b5 = hybrid and pipeline in B5_PIPELINES and not plate_focus
     b5_threshold = b5_score_threshold(job.get("b5_score_threshold")) if b5 else None
     overlap3d = hybrid and pipeline in OVERLAP3D_PIPELINES and not plate_focus
@@ -279,14 +281,23 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
     if b5:
         from holoresnet_b5 import (
             B5_REFERENCE_COUNT, B5_WINDOW, HoloResNetB5Detector,
-            HoloResNetV4DualPGADetector, HoloResNetV4RawDetector,
+            HoloResNetV4DualPGADetector, HoloResNetV4RawDetector, HoloResNetV5PhysDetector,
         )
 
-        detector_cls = (HoloResNetV4DualPGADetector if b5_v4_dual else
-                        HoloResNetV4RawDetector if b5_v4_raw else
-                        HoloResNetB5Detector)
-        b5_detector = detector_cls(model_paths[pipeline]["path"], device, optics,
-                                   optical_settings.magnification, images, context)
+        if b5_v5_phys:
+            b5_detector = HoloResNetV5PhysDetector(
+                model_paths[pipeline]["path"], device, optics,
+                optical_settings.magnification, images, context,
+                v5_band_mode=str(job.get("v5_band_mode", "full100")),
+                v5_z_min_mm=float(job.get("v5_z_min_mm", 0.0)),
+                v5_z_max_mm=float(job.get("v5_z_max_mm", 100.0)),
+            )
+        else:
+            detector_cls = (HoloResNetV4DualPGADetector if b5_v4_dual else
+                            HoloResNetV4RawDetector if b5_v4_raw else
+                            HoloResNetB5Detector)
+            b5_detector = detector_cls(model_paths[pipeline]["path"], device, optics,
+                                       optical_settings.magnification, images, context)
     elif overlap3d:
         from overlap3d_v2.runtime import Overlap3DDetector
 
@@ -430,7 +441,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             measurement_signal="raw_relative_signal_at_selected_depth",
         )
         use_complex_focus = (
-            physical_focus and not use_yolo and b5 and (b5_v4_dual or b5_v4_raw)
+            physical_focus and not use_yolo and b5 and (b5_v4_dual or b5_v4_raw or b5_v5_phys)
             and has_depth_prior and bool(job.get("complex_physical_focus", True))
         )
         if physical_focus:
@@ -469,7 +480,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                              radial_template_diameter_step_um=5.),
                             diameter_method="SizeNet_on_96px_reconstruction")
         elif direct_model_depth:
-            focus_method = ("direct_holoresnet_v4_dual_pga_3d_depth" if b5_v4_dual else
+            focus_method = ("direct_holoresnet_v5_phys_3d_depth" if b5_v5_phys else
+                            "direct_holoresnet_v4_dual_pga_3d_depth" if b5_v4_dual else
                             "direct_holoresnet_v4_raw_only_3d_depth" if b5_v4_raw else
                             "direct_holoresnet_b5_3d_depth" if b5 else
                             "direct_phys_deform_v2_3d_depth")
@@ -492,20 +504,27 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             if not physical_focus:
                 manifest["coarse_model"] = pipeline
         elif b5:
-            b5_key = ("holoresnet_v4_dual_pga" if b5_v4_dual else
+            b5_key = ("holoresnet_v5_phys" if b5_v5_phys else
+                      "holoresnet_v4_dual_pga" if b5_v4_dual else
                       "holoresnet_v4_raw_only" if b5_v4_raw else
                       "holoresnet_b5")
             b5_info = dict(
-                release=V4_B5_RELEASE if (b5_v4_dual or b5_v4_raw) else B5_RELEASE,
-                checkpoint=("v4_dual_pga_step400_ema" if b5_v4_dual else
+                release=(V5_RELEASE if b5_v5_phys else
+                         V4_B5_RELEASE if (b5_v4_dual or b5_v4_raw) else B5_RELEASE),
+                checkpoint=("v5_phys_step100_ema" if b5_v5_phys else
+                            "v4_dual_pga_step400_ema" if b5_v4_dual else
                             "v4_raw_only_step400_ema" if b5_v4_raw else "step600_ema"),
-                decoder="decode_v3",
+                decoder="decode_phys_v5" if b5_v5_phys else "decode_v3",
                 precision=str(b5_detector.dtype),
-                candidate_depth_mm=[0, 100],
+                candidate_depth_mm=([float(job.get("v5_z_min_mm", 0.0)), float(job.get("v5_z_max_mm", 100.0))]
+                                    if (b5_v5_phys and str(job.get("v5_band_mode", "full100")) == "band_5cm")
+                                    else [0, 100]),
+                v5_band_mode=str(job.get("v5_band_mode", "full100")) if b5_v5_phys else None,
                 candidate_budget=cap if b5_threshold is None else None,
                 score_threshold=b5_threshold,
                 decoder_limit=B5_DECODE_LIMIT,
-                background=("protected_rank4_pod_and_learnable_phys_slot_attn" if b5_v4_dual else
+                background=("b4_logband_rank6_pod_and_learnable_phys_slot_attn" if b5_v5_phys else
+                            "protected_rank4_pod_and_learnable_phys_slot_attn" if b5_v4_dual else
                             "single_frame_raw_only" if b5_v4_raw else "protected_rank4_pod_and_dn_gated_static"),
                 context=("none" if b5_v4_raw else "same_stage_contiguous_12_exclude_t_and_neighbors"),
                 reference_count=0 if b5_v4_raw else B5_REFERENCE_COUNT,
@@ -536,6 +555,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             manifest["local_focus"]["coordinate"] = "actual_object_grid" if physical_focus or b5 else "inference_reference_grid"
             manifest.update(release=(PHYS_DEFORM_RELEASE if phys_deform else
                                      OVERLAP3D_RELEASE if overlap3d else
+                                     V5_RELEASE if b5_v5_phys else
                                      V4_B5_RELEASE if (b5_v4_dual or b5_v4_raw) else
                                      B5_RELEASE if b5 else
                                      radial_spec["release"] if single_radial else RELEASE),
@@ -803,7 +823,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                 progress(pct, f"{prefix} · 注意力精聚焦（{len(boxes)} 粒）")
             sizing_signal = signal if not legacy and background is None else raw_signal(gray)
             review_ctx = (getattr(b5_detector, "last_review_context", None)
-                          if (b5 and (b5_v4_dual or b5_v4_raw)) else None)
+                          if (b5 and (b5_v4_dual or b5_v4_raw or b5_v5_phys)) else None)
             if not legacy and not use_yolo and not physical_focus and len(boxes):
                 if soot_review_cfg.enabled and soot_review_cfg.use_stage0_overflow_guard:
                     seeds, _ = measure_contours_guarded(
@@ -828,7 +848,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
 
                 progress(pct, f"{prefix} · 无截断复数波前级联精对焦（{len(boxes)} 个候选）")
                 focus_attn = (getattr(b5_detector, "last_focus_attn_map", None)
-                              if (b5 and (b5_v4_dual or b5_v4_raw)) else None)
+                              if (b5 and (b5_v4_dual or b5_v4_raw or b5_v5_phys)) else None)
                 boxes, physical_results, physical_summary, contours, complex_review_bodies = search_and_measure_complex_focus(
                     gray, box_centers(boxes), detected[:, 4], coarse, pitch, scan, fusion["direction"],
                     device, check_stop, review_ctx=review_ctx, attention_map=focus_attn,
@@ -872,7 +892,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                         physical_summary["board_recovery"] = dict(recovery, adopted=adopted_board)
                 else:
                     focus_attn = (getattr(b5_detector, "last_focus_attn_map", None)
-                                  if (b5 and (b5_v4_dual or b5_v4_raw)) else None)
+                                  if (b5 and (b5_v4_dual or b5_v4_raw or b5_v5_phys)) else None)
                     boxes, physical_results, physical_summary = search_point_focus(
                         physical_reconstructor, box_centers(boxes), detected[:, 4], pitch, scan, fusion["direction"],
                         check_stop, flow_background=flow_background, depth_priors=coarse if has_depth_prior else None,
@@ -1064,7 +1084,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                 summary.update(candidates_before_mask=candidates_before_mask, candidates_masked=candidates_masked,
                                candidates_before_merge=before_merge, duplicate_boxes_merged=merged)
                 if b5:
-                    b5_key = ("holoresnet_v4_dual_pga" if b5_v4_dual else
+                    b5_key = ("holoresnet_v5_phys" if b5_v5_phys else
+                              "holoresnet_v4_dual_pga" if b5_v4_dual else
                               "holoresnet_v4_raw_only" if b5_v4_raw else
                               "holoresnet_b5")
                     summary[b5_key] = b5_metadata
@@ -1153,6 +1174,7 @@ def run_hybrid(job, output, progress, check_stop):
     from calibration_profile import OPTICAL_GROUPS, resolve_hybrid_optics
     from hybrid_event_modes import NEAR_EVENTS, event_mode
     from hybrid_release import (B5_PIPELINE, B5_RELEASE, V4_PGA_PIPELINE, V4_RAW_PIPELINE, V4_B5_RELEASE,
+                                V5_PHYS_PIPELINE, V5_RELEASE,
                                 OVERLAP3D_PIPELINES, OVERLAP3D_RELEASE,
                                 PHYS_DEFORM_PIPELINE, PHYS_DEFORM_RELEASE,
                                 RADIAL_PIPELINE, RADIAL_PIPELINES, RADIAL_SPECS, RELEASE, event_windows,
@@ -1227,6 +1249,7 @@ def run_hybrid(job, output, progress, check_stop):
                  RADIAL_SPECS[pipeline]["release"] if single_radial else
                  OVERLAP3D_RELEASE if task != "events" and pipeline in OVERLAP3D_PIPELINES and not plate_focus else
                  V4_B5_RELEASE if task != "events" and pipeline in (V4_PGA_PIPELINE, V4_RAW_PIPELINE) and not plate_focus else
+                 V5_RELEASE if task != "events" and pipeline == V5_PHYS_PIPELINE and not plate_focus else
                  B5_RELEASE if task != "events" and pipeline == B5_PIPELINE and not plate_focus else RELEASE),
         optics=job["optics"], task=task, pipeline=pipeline if task != "events" else None,
         optical_magnification=optical_settings.magnification,

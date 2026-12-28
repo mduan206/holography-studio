@@ -23,6 +23,9 @@ desktop/src-tauri/target/
 
 # Local runtime DB, logs & user runs
 studio_data/
+.runtime_cache/
+*.cubin
+runtime_bundle/depth_reconstruction/cache/
 
 # Large profiling/run artifacts (keep lightweight JSON/MD reports & scripts tracked)
 benchmarks/sw00_baseline/runs/

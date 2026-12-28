@@ -27,6 +27,9 @@ export interface JobCreateRequest {
   complex_physical_focus?: boolean;
   morph_contour_sizing?: boolean;
   large_particle_soot_review?: boolean;
+  v5_band_mode?: 'full100' | 'band_5cm' | 'stitch_2band';
+  v5_z_min_mm?: number;
+  v5_z_max_mm?: number;
   tags?: string[];
 }
 

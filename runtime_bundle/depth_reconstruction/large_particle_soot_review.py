@@ -334,7 +334,10 @@ def _d_net_px_at(ctx: Optional[dict], x: float, y: float, z_mm: float) -> Option
     k_dim, h2, w2 = sc20.shape
     xs2 = int(np.clip(round(x / 2.0 - 0.5), 0, w2 - 1))
     ys2 = int(np.clip(round(y / 2.0 - 0.5), 0, h2 - 1))
-    k_idx = int(np.clip(int(z_mm / 5.0), 0, k_dim - 1))
+    z_min = float(ctx.get("z_min_mm", 0.0))
+    z_max = float(ctx.get("z_max_mm", 100.0))
+    slab_mm = max((z_max - z_min) / max(k_dim, 1), 1e-3)
+    k_idx = int(np.clip(int((z_mm - z_min) / slab_mm), 0, k_dim - 1))
     return float(10.0 * math.exp(float(np.clip(sc20[k_idx, ys2, xs2], -1.8, 3.0))))
 
 
@@ -607,7 +610,10 @@ def _sample_pga_net_context(ctx: Optional[dict], x: float, y: float, z_mm: float
     k_dim, h2, w2 = cls20.shape
     xs2 = int(np.clip(round(x / 2.0 - 0.5), 0, w2 - 1))
     ys2 = int(np.clip(round(y / 2.0 - 0.5), 0, h2 - 1))
-    k_idx = int(np.clip(int(z_mm / 5.0), 0, k_dim - 1))
+    z_min = float(ctx.get("z_min_mm", 0.0))
+    z_max = float(ctx.get("z_max_mm", 100.0))
+    slab_mm = max((z_max - z_min) / max(k_dim, 1), 1e-3)
+    k_idx = int(np.clip(int((z_mm - z_min) / slab_mm), 0, k_dim - 1))
 
     col = cls20[:, ys2, xs2].astype(np.float64)
     probs = np.exp(col - col.max())

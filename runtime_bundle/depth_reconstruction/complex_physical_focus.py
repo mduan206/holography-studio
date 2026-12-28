@@ -104,10 +104,13 @@ def decode_scale_priors(
     if scale_20 is None or np.ndim(scale_20) != 3:
         return np.full(n, float(fallback_px), dtype=np.float64)
     ns, sh, sw = scale_20.shape
+    z_min = float(review_ctx.get("z_min_mm", 0.0)) if isinstance(review_ctx, dict) else 0.0
+    z_max = float(review_ctx.get("z_max_mm", ns * SLAB_MM_V2)) if isinstance(review_ctx, dict) else float(ns * SLAB_MM_V2)
+    slab_mm = max((z_max - z_min) / max(ns, 1), 1e-3)
     pred_d = np.empty(n, dtype=np.float64)
     for i in range(n):
         x, y, z = float(centers[i, 0]), float(centers[i, 1]), float(depths[i])
-        k = int(np.clip(np.floor(max(z, 0.0) / SLAB_MM_V2), 0, ns - 1))
+        k = int(np.clip(np.floor((z - z_min) / slab_mm), 0, ns - 1))
         ix = int(np.clip(round(x / 2.0), 0, sw - 1))
         iy = int(np.clip(round(y / 2.0), 0, sh - 1))
         log_s = float(np.clip(scale_20[k, iy, ix], -1.8, 3.0))

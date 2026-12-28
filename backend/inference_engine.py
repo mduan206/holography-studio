@@ -148,6 +148,7 @@ class WarmModelRegistry:
         OrigV4PGA = hb5.HoloResNetV4DualPGADetector
         OrigV4Raw = hb5.HoloResNetV4RawDetector
         OrigB5 = hb5.HoloResNetB5Detector
+        OrigV5Phys = getattr(hb5, "HoloResNetV5PhysDetector", None)
 
         def _make_gate_hook(slot_name: str):
             def _hook(_mod, _inp, output):
@@ -268,6 +269,59 @@ class WarmModelRegistry:
         hb5.HoloResNetV4RawDetector = WarmV4RawDetector
         hb5.HoloResNetB5Detector = WarmB5Detector
 
+        if OrigV5Phys is not None:
+            class WarmV5PhysDetector(OrigV5Phys):
+                def __init__(
+                    self,
+                    weights,
+                    device,
+                    group,
+                    magnification,
+                    images,
+                    context,
+                    *,
+                    v5_band_mode: str = "full100",
+                    v5_z_min_mm: float = 0.0,
+                    v5_z_max_mm: float = 100.0,
+                ):
+                    key = ("v5_phys", str(Path(weights).resolve()), str(device))
+
+                    def _load():
+                        state = torch.load(weights, map_location="cpu", weights_only=True)
+                        if state.get("version") != "multimag_phys_v5" or "ema" not in state:
+                            raise ValueError("HoloResNet v5 需要 multimag_phys_v5 EMA 权重。")
+                        net = hb5.to_fast_v4(hb5.MultiMagPhysV5Net(state.get("seed", 20261227)), device).eval()
+                        net.load_state_dict(state["ema"], strict=True)
+                        net.phys_rel_static.register_forward_hook(_make_gate_hook("alpha_static"))
+                        net.phys_rel_pod.register_forward_hook(_make_gate_hook("alpha_pod"))
+                        return net, {"seed": state.get("seed", 20261227), "step": state.get("step", 100)}
+
+                    self.net, _ = registry._get_or_load_net(key, _load)
+                    self.device = device
+                    self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+                    self.group = group
+                    self.mag = float(magnification)
+                    self.pitch = 20.0 / self.mag
+                    self.references = StudioReferenceSelector(images, context)
+                    self.band_mode = str(v5_band_mode or "full100")
+                    self.z_min_mm = float(v5_z_min_mm)
+                    self.z_max_mm = float(v5_z_max_mm)
+                    self.last_focus_attn_map = None
+                    self.last_review_context = None
+
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                    from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                    FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                    FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                    registry.clear_latest_diagnostics()
+                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    if self.last_focus_attn_map is not None:
+                        arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                        registry._latest_diag["focus_attn"] = arr
+                    return out
+
+            hb5.HoloResNetV5PhysDetector = WarmV5PhysDetector
+
 
 WARM_REGISTRY = WarmModelRegistry()
 
@@ -303,7 +357,10 @@ def build_worker_job_payload(req_dict: dict[str, Any], *, images_override: list[
         "complex_physical_focus": bool(req_dict.get("complex_physical_focus", True)),
         "morph_contour_sizing": bool(req_dict.get("morph_contour_sizing", True)),
         "large_particle_soot_review": req_dict.get("large_particle_soot_review", True),
-        # v4_dual_pga / v4_raw_only / b5 perform their own built-in POD+PGA background modeling
+        "v5_band_mode": str(req_dict.get("v5_band_mode", "full100")),
+        "v5_z_min_mm": float(req_dict.get("v5_z_min_mm", 0.0)),
+        "v5_z_max_mm": float(req_dict.get("v5_z_max_mm", 100.0)),
+        # v5_phys / v4_dual_pga / v4_raw_only / b5 perform their own built-in POD+PGA background modeling
         # and never consume legacy CF2/CF3 NeuralFlameBackground; disable to avoid unused legacy
         # checkpoint loading and keep runtime_bundle 100% self-contained across CF2/CF3/CF4/CF5.
         "neural_flame_pod": False,

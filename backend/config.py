@@ -51,9 +51,8 @@ DUCKDB_PATH = DATA_DIR / "studio.duckdb"
 DEFAULT_HOST = os.environ.get("HOLORESNET_STUDIO_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("HOLORESNET_STUDIO_PORT", "8765"))
 
-# Reserved plug-in ID for Track A TRAIN-007 (HoloResNet v5) once validated & frozen:
-#   "holoresnet_v5_phys"
 SUPPORTED_PIPELINES = (
+    "holoresnet_v5_phys",
     "holoresnet_v4_dual_pga",
     "holoresnet_v4_raw_only",
     "holoresnet_b5",

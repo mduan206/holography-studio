@@ -211,6 +211,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             "calibrations": _discover_calibrations(),
             "runtime_bundle_active": RUNTIME_BUNDLE_ACTIVE,
             "algorithms": [
+                "HoloResNet v5 Phys (step100 EMA + B4_LogBand + Movable 5cm Band)",
                 "v4_dual_pga_step400_ema + decode_v3",
                 "ALGO-003 LP-SRV v2 (>=100um soot review)",
                 "ALGO-004 Complex Cascade Focus A3c (ToG/GoG -> Dubois-Tenengrad)",

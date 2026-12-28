@@ -40,7 +40,8 @@ const DEMO_DIR = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4`;
 const DEMO_MASK_REF = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4\MgCF4-1400.tiff`;
 
 const PIPELINE_LABELS: Record<string, string> = {
-  holoresnet_v4_dual_pga: 'v4 Dual-PGA（推荐 · 物理门控）',
+  holoresnet_v5_phys: 'v5 Phys（最新推荐 · 复数脊度+5cm带）',
+  holoresnet_v4_dual_pga: 'v4 Dual-PGA（冻结基线 · 物理门控）',
   holoresnet_v4_raw_only: 'v4 Raw-Only（纯单帧无参考）',
   holoresnet_b5: 'B5 Step600（历史基线）',
 };
@@ -90,7 +91,10 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
   const [browseLoading, setBrowseLoading] = useState(false);
 
   const [jobName, setJobName] = useState('');
-  const [pipeline, setPipeline] = useState('holoresnet_v4_dual_pga');
+  const [pipeline, setPipeline] = useState('holoresnet_v5_phys');
+  const [v5BandMode, setV5BandMode] = useState<'full100' | 'band_5cm' | 'stitch_2band'>('full100');
+  const [v5ZMin, setV5ZMin] = useState(30);
+  const [v5ZMax, setV5ZMax] = useState(80);
   const [optics, setOptics] = useState('CF4');
   const [calibration, setCalibration] = useState('');
   const [focusMode, setFocusMode] = useState<'learned' | 'particles'>('learned');
@@ -324,8 +328,13 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
         b5_score_threshold: denseK600Enabled ? denseScoreThreshold : null,
         physical_focus: {
           mode: focusMode,
-          start_mm: 0.0,
-          stop_mm: focusMode === 'particles' && complexPhysicalFocus ? 100.0 : 80.0,
+          start_mm: pipeline === 'holoresnet_v5_phys' && v5BandMode === 'band_5cm' ? Math.max(0, v5ZMin) : 0.0,
+          stop_mm:
+            pipeline === 'holoresnet_v5_phys' && v5BandMode === 'band_5cm'
+              ? Math.min(100, Math.max(v5ZMin + 5, v5ZMax))
+              : focusMode === 'particles' && complexPhysicalFocus
+                ? 100.0
+                : 80.0,
           coarse_step_mm: 1.0,
           fine_step_mm: 0.1,
           detector_confidence: 0.05,
@@ -335,6 +344,9 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
         complex_physical_focus: complexPhysicalFocus,
         morph_contour_sizing: morphContourSizing,
         large_particle_soot_review: largeParticleSootReview,
+        v5_band_mode: v5BandMode,
+        v5_z_min_mm: v5ZMin,
+        v5_z_max_mm: v5ZMax,
       };
       const created = await api.createJob(req);
       onSelectJob(created.job_id);
@@ -643,13 +655,95 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
               <div className="pt-1.5">
                 <label className="ml-label">推理模型管道 (Pipeline)</label>
                 <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} className="ml-select w-full">
-                  {(capabilities?.pipelines ?? ['holoresnet_v4_dual_pga', 'holoresnet_v4_raw_only', 'holoresnet_b5']).map((p) => (
+                  {(capabilities?.pipelines ?? ['holoresnet_v5_phys', 'holoresnet_v4_dual_pga', 'holoresnet_v4_raw_only', 'holoresnet_b5']).map((p) => (
                     <option key={p} value={p}>
                       {PIPELINE_LABELS[p] ?? p}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {pipeline === 'holoresnet_v5_phys' && (
+                <div className="p-1.5 border bg-[#F5F9FD] space-y-1.5" style={{ borderColor: '#B8D3EA' }}>
+                  <div>
+                    <label className="ml-label !text-[#00457C]">v5 深度工作带 (Depth Band)</label>
+                    <select
+                      value={v5BandMode}
+                      onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'band_5cm' | 'stitch_2band')}
+                      className="ml-select w-full"
+                    >
+                      <option value="full100">全量 0–100 mm（常规推荐）</option>
+                      <option value="band_5cm">可平移 5 cm 加密带（dz=0.25mm · 精度翻倍）</option>
+                      <option value="stitch_2band">双 5 cm 拼接 0–100 mm（高倍率/低亮极致）</option>
+                    </select>
+                  </div>
+                  {v5BandMode === 'band_5cm' && (
+                    <div className="space-y-1">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="ml-label">下界 z_min (mm)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={90}
+                            step={5}
+                            value={v5ZMin}
+                            onChange={(e) => {
+                              const lo = Math.max(0, Math.min(90, Number(e.target.value)));
+                              setV5ZMin(lo);
+                              if (v5ZMax <= lo + 5) setV5ZMax(Math.min(100, lo + 50));
+                            }}
+                            className="ml-input w-full font-mono-num text-[11px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="ml-label">上界 z_max (mm)</label>
+                          <input
+                            type="number"
+                            min={10}
+                            max={100}
+                            step={5}
+                            value={v5ZMax}
+                            onChange={(e) => {
+                              const hi = Math.max(10, Math.min(100, Number(e.target.value)));
+                              setV5ZMax(hi);
+                              if (v5ZMin >= hi - 5) setV5ZMin(Math.max(0, hi - 50));
+                            }}
+                            className="ml-input w-full font-mono-num text-[11px]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-[#505050] shrink-0">快速带:</span>
+                        {(
+                          [
+                            [15, 65],
+                            [30, 80],
+                            [50, 100],
+                          ] as const
+                        ).map(([lo, hi]) => (
+                          <button
+                            key={`${lo}-${hi}`}
+                            type="button"
+                            onClick={() => {
+                              setV5ZMin(lo);
+                              setV5ZMax(hi);
+                            }}
+                            className="ml-btn !h-5 px-1.5 text-[10px] font-mono-num flex-1"
+                            style={
+                              v5ZMin === lo && v5ZMax === hi
+                                ? { background: '#E1EEF9', borderColor: '#0072BD', color: '#00457C' }
+                                : undefined
+                            }
+                          >
+                            {lo}–{hi}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-1.5">
                 <div>

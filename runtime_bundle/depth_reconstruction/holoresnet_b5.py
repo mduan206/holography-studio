@@ -16,7 +16,7 @@ from phys_deform_v2.model import decode_phys_deform_v2
 
 # Use the same backbone and feature implementations as the accepted K=350 evaluation.
 RESEARCH = Path(__file__).resolve().parent.parent / "combustion foc" / "hybrid_ablation"
-for folder in (RESEARCH, RESEARCH / "multimag_v3_plus8x", RESEARCH / "multimag_v4_phys"):
+for folder in (RESEARCH, RESEARCH / "multimag_v3_plus8x", RESEARCH / "multimag_v4_phys", RESEARCH / "multimag_v5_phys"):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 
@@ -29,6 +29,8 @@ from seq12_background import reference_offsets
 from v4_features import propagation_residual_v4_gpu, spatial_features_v4_gpu
 from v4_model import MultiMagPhysV4Net, to_fast_device as to_fast_v4
 from v4_slot_attn import MultiMagPhysV4SlotAttnNet, build_bg_phys_4ch_s2
+from v5_features import propagation_residual_v5_gpu, spatial_features_v5_gpu
+from v5_model import MultiMagPhysV5Net, decode_phys_v5, stitch_two_band_detections
 
 B5_WINDOW = 12
 B5_REFERENCE_COUNT = 9
@@ -378,6 +380,225 @@ class HoloResNetV4DualPGADetector:
         top = candidates[valid][:candidate_limit]
         return top[:, [0, 1, 3, 2]], dict(
             mode=mode, decoder="decode_v3", architecture="v4_dual_pga",
+            references=list(map(str, refs)) if refs_arrays else [],
+            background_status=bg_status,
+        )
+
+
+def _compute_b4_with_phys_aux(target_np, refs_np, pitch, grp, device):
+    res = estimate_bg_method("B4", target_np, refs_np, pitch, grp, device)
+    if "phys_aux" not in res or res["phys_aux"] is None:
+        stack = torch.stack([torch.as_tensor(r, dtype=torch.float32, device=device) for r in refs_np], dim=0)
+        mad_map = (stack - stack.median(dim=0).values[None]).abs().median(dim=0).values * 1.4826
+        rel_f = res["pod"]["rel"].float()
+        n_eff_frac = (rel_f > 0).float().clamp(0.0, 1.0) * 0.90
+        res["phys_aux"] = {"mad": mad_map, "n_eff_frac": n_eff_frac}
+    return res
+
+
+def _v5_guard_band(keep_lo: float, keep_hi: float):
+    """Expand a shifted 5 cm working band by 2.5–5.0 mm guard margins matching TRAIN-007 validation."""
+    lo = float(np.clip(keep_lo, 0.0, 95.0))
+    hi = float(np.clip(keep_hi, lo + 5.0, 100.0))
+    if lo <= 0.1 and hi >= 99.9:
+        return 0.0, 100.0, 0.0, 100.0
+    if lo <= 0.1:
+        return 0.0, min(100.0, hi + 5.0), 0.0, hi
+    if hi >= 99.9:
+        return max(0.0, lo - 5.0), 100.0, lo, 100.0
+    return max(0.0, lo - 2.5), min(100.0, hi + 2.5), lo, hi
+
+
+class HoloResNetV5PhysDetector:
+    """Production adapter for HoloResNet v5 (`MultiMagPhysV5Net` + `B4_LogBand` + movable 5 cm band)."""
+
+    def __init__(
+        self,
+        weights,
+        device,
+        group,
+        magnification,
+        images,
+        context,
+        *,
+        v5_band_mode: str = "full100",
+        v5_z_min_mm: float = 0.0,
+        v5_z_max_mm: float = 100.0,
+    ):
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        if state.get("version") != "multimag_phys_v5" or "ema" not in state:
+            raise ValueError("HoloResNet v5 需要 multimag_phys_v5 EMA 权重。")
+        self.net = to_fast_v4(MultiMagPhysV5Net(state.get("seed", 20261227)), device).eval()
+        self.net.load_state_dict(state["ema"], strict=True)
+        self.device = device
+        self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+        self.group = group
+        self.mag = float(magnification)
+        self.pitch = 20.0 / self.mag
+        self.references = B5ReferenceSelector(images, context)
+        self.band_mode = str(v5_band_mode or "full100")
+        self.z_min_mm = float(v5_z_min_mm)
+        self.z_max_mm = float(v5_z_max_mm)
+        self.last_focus_attn_map = None
+        self.last_review_context = None
+
+    def _run_band(self, padded, height, width, arms_unpacked, mad_t, neff_t, z_lo, z_hi, check_stop):
+        check_stop()
+        rb, rv, rp, rc = spatial_features_v5_gpu(
+            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        )
+        opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
+        zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
+
+        sr4 = spv = sp2 = sppoly = spcpx = sphys = None
+        pr4 = ppv = pp2 = pppoly = ppcpx = pphys = None
+        p_bg_np = None
+        if arms_unpacked is not None:
+            s_r4, s_bg, s_rel = arms_unpacked["static"]
+            p_r4, p_bg, p_rel = arms_unpacked["pod"]
+            spv_t, sp2_t, sppo_t, spc_t = propagation_residual_v5_gpu(
+                padded, s_bg, s_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
+            )
+            ppv_t, pp2_t, pppo_t, ppc_t = propagation_residual_v5_gpu(
+                padded, p_bg, p_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
+            )
+            tgt_t = torch.from_numpy(padded.astype(np.float32)).to(device=self.device)
+            sr4, spv, sp2, sppoly, spcpx = (
+                s_r4.unsqueeze(0), spv_t.unsqueeze(0), sp2_t.unsqueeze(0), sppo_t.unsqueeze(0), spc_t.unsqueeze(0)
+            )
+            pr4, ppv, pp2, pppoly, ppcpx = (
+                p_r4.unsqueeze(0), ppv_t.unsqueeze(0), pp2_t.unsqueeze(0), pppo_t.unsqueeze(0), ppc_t.unsqueeze(0)
+            )
+            sphys = build_bg_phys_4ch_s2(tgt_t, s_bg, mad_t, neff_t)
+            pphys = build_bg_phys_4ch_s2(tgt_t, p_bg, mad_t, neff_t)
+            p_bg_np = p_bg[:height, :width].detach().cpu().numpy().astype(np.float32)
+
+        check_stop()
+        with torch.amp.autocast("cuda", dtype=self.dtype):
+            heads = self.net(
+                rb.unsqueeze(0), rv.unsqueeze(0),
+                raw_poly_s2=rp.unsqueeze(0), raw_cpx_s2=rc.unsqueeze(0),
+                static_res_4ch=sr4, static_prop_vol_s2=spv, static_prop_2d_s2=sp2,
+                static_prop_poly_s2=sppoly, static_prop_cpx_s2=spcpx, static_phys_s2=sphys,
+                pod_res_4ch=pr4, pod_prop_vol_s2=ppv, pod_prop_2d_s2=pp2,
+                pod_prop_poly_s2=pppoly, pod_prop_cpx_s2=ppcpx, pod_phys_s2=pphys,
+                optics=opt, z_range=zr_t, return_aux=False, return_gate_maps=True,
+            )
+
+        fg_s2 = torch.maximum(
+            torch.sigmoid(heads["vote_20"][0, 0].float()).amax(dim=0),
+            torch.sigmoid(heads["3d_20"][0, 0].float()).amax(dim=0),
+        )
+        fg_full = torch.nn.functional.interpolate(
+            fg_s2[None, None], size=padded.shape, mode="bilinear", align_corners=False
+        )[0, 0, :height, :width].clamp(0.0, 1.0)
+        attn_np = fg_full.detach().cpu().numpy().astype(np.float32, copy=False)
+        gmaps = heads.get("gate_maps") or {}
+        alpha_pod = gmaps.get("alpha_pod")
+        review_ctx = {
+            "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
+            "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
+            "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
+            "alpha_pod_s2": alpha_pod[0, 0].float().detach().cpu().numpy() if alpha_pod is not None else None,
+            "bg_dn": p_bg_np,
+            "z_min_mm": float(z_lo),
+            "z_max_mm": float(z_hi),
+        }
+        cands = decode_phys_v5(
+            heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv,
+            pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
+            limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
+        )
+        del rb, rv, rp, rc, sr4, spv, sp2, sppoly, spcpx, sphys, pr4, ppv, pp2, pppoly, ppcpx, pphys, heads
+        return cands, attn_np, review_ctx
+
+    @torch.inference_mode()
+    def predict(self, path, image, check_stop, *, candidate_limit=B5_CANDIDATE_BUDGET):
+        height, width = image.shape
+        if min(height, width) < 32:
+            raise ValueError("HoloResNet v5 原图宽、高均须至少 32 px。")
+        pad = ((0, -height % 32), (0, -width % 32))
+        padded = np.pad(image, pad, mode="edge") if any(end for _, end in pad) else image
+        refs = self.references.select(path, image.shape)
+        refs_arrays = []
+        mode = "v5_raw_insufficient_references"
+        if refs:
+            try:
+                for ref in refs:
+                    check_stop()
+                    arr = read_gray(ref)
+                    if arr.shape != image.shape:
+                        raise ValueError("Reference frame dimensions have changed")
+                    refs_arrays.append(np.pad(arr, pad, mode="edge") if padded is not image else arr)
+            except (OSError, ValueError):
+                refs_arrays.clear()
+                mode = "v5_raw_unreadable_reference"
+
+        check_stop()
+        previous_tf32 = torch.backends.cuda.matmul.allow_tf32
+        try:
+            torch.backends.cuda.matmul.allow_tf32 = False
+            with torch.cuda.device(self.device):
+                arms_unpacked = None
+                mad_t = neff_t = None
+                bg_status = {}
+                if refs_arrays:
+                    bg = _compute_b4_with_phys_aux(padded, refs_arrays, self.pitch, self.group, self.device)
+                    bg_status = {key: bg[key]["status"] for key in ("static", "pod")}
+                    arms_unpacked = {
+                        sl: _unpack_arm_2d(_pack_arm_2d(bg[sl]), self.device) for sl in ("static", "pod")
+                    }
+                    phys_aux = bg["phys_aux"]
+                    mad_t = phys_aux["mad"].detach().to(dtype=torch.float16).to(device=self.device, dtype=torch.float32)
+                    neff_u8 = (phys_aux["n_eff_frac"].detach() * 255.0).round().clamp(0.0, 255.0).to(dtype=torch.uint8)
+                    neff_t = neff_u8.to(device=self.device, dtype=torch.float32) / 255.0
+                    mode = f"v5_b4_logband_{self.band_mode}"
+
+                if self.band_mode == "stitch_2band":
+                    c_lo, attn_lo, ctx_lo = self._run_band(
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 55.0, check_stop
+                    )
+                    if len(c_lo):
+                        c_lo = c_lo[c_lo[:, 3] < 50.0]
+                    c_hi, attn_hi, ctx_hi = self._run_band(
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 45.0, 100.0, check_stop
+                    )
+                    if len(c_hi):
+                        c_hi = c_hi[c_hi[:, 3] >= 50.0]
+                    candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
+                    self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
+                    # Keep high-band context (covers primary combustion plume) or fallback to low
+                    self.last_review_context = ctx_hi if len(c_hi) >= len(c_lo) else ctx_lo
+                    used_range = [0.0, 100.0]
+                elif self.band_mode == "band_5cm":
+                    inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
+                    candidates, attn_np, rev_ctx = self._run_band(
+                        padded, height, width, arms_unpacked, mad_t, neff_t, inf_lo, inf_hi, check_stop
+                    )
+                    if len(candidates):
+                        if keep_hi >= 99.9:
+                            candidates = candidates[candidates[:, 3] >= keep_lo]
+                        else:
+                            candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    used_range = [keep_lo, keep_hi]
+                else:
+                    candidates, attn_np, rev_ctx = self._run_band(
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 100.0, check_stop
+                    )
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    used_range = [0.0, 100.0]
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+
+        valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
+                 ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1)) if len(candidates) else np.zeros(0, dtype=bool)
+        top = candidates[valid][:candidate_limit] if len(candidates) else np.zeros((0, 4), dtype=np.float32)
+        return top[:, [0, 1, 3, 2]], dict(
+            mode=mode, decoder="decode_phys_v5", architecture="multimag_phys_v5",
+            band_mode=self.band_mode, z_range_mm=used_range,
             references=list(map(str, refs)) if refs_arrays else [],
             background_status=bg_status,
         )
