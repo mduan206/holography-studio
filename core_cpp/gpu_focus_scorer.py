@@ -663,8 +663,10 @@ def compose_focus_fast(reconstructor, records, direction, check_stop, *, unified
     check_stop()
 
     if not reconstructor.use_gpu:
-        from hybrid_all_focus import compose_focus as orig_compose
-        return orig_compose(reconstructor, records, direction, check_stop, unified_depth=unified_depth, feather=feather)
+        orig_compose = getattr(compose_focus_fast, "_orig_compose_focus", None)
+        if orig_compose is not None and orig_compose is not compose_focus_fast:
+            return orig_compose(reconstructor, records, direction, check_stop, unified_depth=unified_depth, feather=feather)
+        raise RuntimeError("compose_focus_fast CPU fallback unavailable: original compose_focus reference not captured.")
 
     _, median_bhw = next(fast_propagate_intensity_batches(reconstructor, [base], batch_size=1))
     median_plane_gpu = median_bhw[0]

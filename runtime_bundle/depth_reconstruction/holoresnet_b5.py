@@ -16,11 +16,17 @@ from phys_deform_v2.model import decode_phys_deform_v2
 
 # Use the same backbone and feature implementations as the accepted K=350 evaluation.
 RESEARCH = Path(__file__).resolve().parent.parent / "combustion foc" / "hybrid_ablation"
-for folder in (RESEARCH, RESEARCH / "multimag_v3_plus8x", RESEARCH / "multimag_v4_phys", RESEARCH / "multimag_v5_phys"):
+for folder in (
+    RESEARCH,
+    RESEARCH / "multimag_v3_plus8x",
+    RESEARCH / "multimag_v4_phys",
+    RESEARCH / "multimag_v5_phys",
+    RESEARCH / "multimag_v7_ortho",
+):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 
-from bg_degrade_methods import estimate_bg_method
+from bg_degrade_methods import _res4_exact, estimate_bg_method
 from multimag_v3_features import (
     _pack_arm_2d, _unpack_arm_2d, propagation_residual_v3_gpu, spatial_features_v3_gpu,
 )
@@ -31,6 +37,8 @@ from v4_model import MultiMagPhysV4Net, to_fast_device as to_fast_v4
 from v4_slot_attn import MultiMagPhysV4SlotAttnNet, build_bg_phys_4ch_s2
 from v5_features import propagation_residual_v5_gpu, spatial_features_v5_gpu
 from v5_model import MultiMagPhysV5Net, decode_phys_v5, stitch_two_band_detections
+from ortho_bg_methods import build_ortho_phys_s2, estimate_clean_logpod4
+from v5_ortho_model import MultiMagPhysV5OrthoNet
 
 B5_WINDOW = 12
 B5_REFERENCE_COUNT = 9
@@ -143,6 +151,8 @@ class HoloResNetB5Detector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -246,6 +256,8 @@ class HoloResNetV4Detector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -374,6 +386,8 @@ class HoloResNetV4DualPGADetector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -592,6 +606,8 @@ class HoloResNetV5PhysDetector:
                     used_range = [0.0, 100.0]
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1)) if len(candidates) else np.zeros(0, dtype=bool)
@@ -602,3 +618,411 @@ class HoloResNetV5PhysDetector:
             references=list(map(str, refs)) if refs_arrays else [],
             background_status=bg_status,
         )
+
+
+TRAIN009_SEED = 20261229
+TRAIN009_NATIVE_BANDS = {
+    "CF2": (0.0, 100.0),
+    "CF3": (0.0, 100.0),
+    "CF4": (0.0, 80.0),
+    "CF5": (0.0, 30.0),
+    "M8X": (0.0, 30.0),
+}
+
+
+def _quantize_clean_logpod4_outputs(res: dict, device: torch.device):
+    """Exact fp16/u8 quantization round-trip matching `train_v7_ortho.py::build_v7_ortho_cache`."""
+    naive_bg = res["naive_bg"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32)
+    pod_bg = res["pod"]["bg"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32)
+    pod_rel_u8 = (res["pod"]["reliability"].detach() * 255.0).round().clamp(0.0, 255.0).to(dtype=torch.uint8)
+    pod_rel = pod_rel_u8.to(device=device, dtype=torch.float32) / 255.0
+    mad_t = res["phys_aux"]["mad"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32)
+    neff_u8 = (res["phys_aux"]["n_eff_frac"].detach() * 255.0).round().clamp(0.0, 255.0).to(dtype=torch.uint8)
+    neff_t = neff_u8.to(device=device, dtype=torch.float32) / 255.0
+    return naive_bg, pod_bg, pod_rel, mad_t, neff_t
+
+
+class _Train009V5BaseDetector:
+    """Shared band-execution & reference-loading framework for TRAIN-009 (`ortho_dual_pga` & `clean_pod4`)."""
+
+    arm_name: str = ""
+    arch_name: str = ""
+
+    def _init_common(
+        self,
+        device,
+        group,
+        magnification,
+        images,
+        context,
+        *,
+        v5_band_mode: str = "full100",
+        v5_z_min_mm: float = 0.0,
+        v5_z_max_mm: float = 100.0,
+    ):
+        self.device = device
+        self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+        self.group = group
+        self.mag = float(magnification)
+        self.pitch = 20.0 / self.mag
+        self.references = B5ReferenceSelector(images, context)
+        self.band_mode = str(v5_band_mode or "full100")
+        self.z_min_mm = float(v5_z_min_mm)
+        self.z_max_mm = float(v5_z_max_mm)
+        self.last_focus_attn_map = None
+        self.last_review_context = None
+        self.last_slot_weights_maps = None
+
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+        raise NotImplementedError
+
+    @torch.inference_mode()
+    def predict_with_refs(
+        self,
+        image: np.ndarray,
+        refs_arrays: list[np.ndarray],
+        check_stop,
+        *,
+        candidate_limit=B5_CANDIDATE_BUDGET,
+        refs_paths=(),
+    ):
+        height, width = image.shape
+        if min(height, width) < 32:
+            raise ValueError(f"{self.arm_name} 原图宽、高均须至少 32 px。")
+        pad = ((0, -height % 32), (0, -width % 32))
+        padded = np.pad(image, pad, mode="edge") if any(end for _, end in pad) else image
+        padded_refs = [
+            np.pad(arr, pad, mode="edge") if (padded is not image and arr.shape == image.shape) else arr
+            for arr in refs_arrays
+        ]
+
+        check_stop()
+        previous_tf32 = torch.backends.cuda.matmul.allow_tf32
+        try:
+            torch.backends.cuda.matmul.allow_tf32 = False
+            with torch.cuda.device(self.device):
+                bg_bundle = None
+                bg_status = {}
+                mode = f"{self.arm_name}_raw_only_fallback"
+                if padded_refs:
+                    res = estimate_clean_logpod4(padded, padded_refs, self.device, rank=4, k_lp=31)
+                    bg_status = {key: res[key]["status"] for key in ("static", "pod")}
+                    naive_bg, pod_bg, pod_rel, mad_t, neff_t = _quantize_clean_logpod4_outputs(res, self.device)
+                    bg_bundle = (naive_bg, pod_bg, pod_rel, mad_t, neff_t)
+                    mode = f"{self.arm_name}_{self.band_mode}"
+
+                self.last_slot_weights_maps = None
+                if self.band_mode == "stitch_2band":
+                    c_lo, attn_lo, ctx_lo, sw_lo = self._run_band(padded, height, width, bg_bundle, 0.0, 55.0, check_stop)
+                    if len(c_lo):
+                        c_lo = c_lo[c_lo[:, 3] < 50.0]
+                    c_hi, attn_hi, ctx_hi, sw_hi = self._run_band(padded, height, width, bg_bundle, 45.0, 100.0, check_stop)
+                    if len(c_hi):
+                        c_hi = c_hi[c_hi[:, 3] >= 50.0]
+                    candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
+                    self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
+                    use_hi = len(c_hi) >= len(c_lo)
+                    self.last_review_context = ctx_hi if use_hi else ctx_lo
+                    self.last_slot_weights_maps = sw_hi if use_hi else sw_lo
+                    used_range = [0.0, 100.0]
+                elif self.band_mode == "band_5cm":
+                    inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
+                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop
+                    )
+                    if len(candidates):
+                        if keep_hi >= 99.9:
+                            candidates = candidates[candidates[:, 3] >= keep_lo]
+                        else:
+                            candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = sw_maps
+                    used_range = [keep_lo, keep_hi]
+                elif self.band_mode == "native":
+                    z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
+                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop
+                    )
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = sw_maps
+                    used_range = [z_lo, z_hi]
+                else:
+                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop
+                    )
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = sw_maps
+                    used_range = [0.0, 100.0]
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        valid = (
+            np.isfinite(candidates[:, :4]).all(axis=1)
+            & (candidates[:, 2] > -1e8)
+            & ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1)
+        ) if len(candidates) else np.zeros(0, dtype=bool)
+        top = candidates[valid][:candidate_limit] if len(candidates) else np.zeros((0, 4), dtype=np.float32)
+        return top[:, [0, 1, 3, 2]], dict(
+            mode=mode,
+            decoder="decode_phys_v5",
+            architecture=self.arch_name,
+            arm=self.arm_name,
+            band_mode=self.band_mode,
+            z_range_mm=used_range,
+            references=list(map(str, refs_paths)) if padded_refs else [],
+            background_status=bg_status,
+        )
+
+    @torch.inference_mode()
+    def predict(self, path, image, check_stop, *, candidate_limit=B5_CANDIDATE_BUDGET):
+        refs = self.references.select(path, image.shape)
+        refs_arrays = []
+        if refs:
+            try:
+                for ref in refs:
+                    check_stop()
+                    arr = read_gray(ref)
+                    if arr.shape != image.shape:
+                        raise ValueError("Reference frame dimensions have changed")
+                    refs_arrays.append(arr)
+            except (OSError, ValueError):
+                refs_arrays.clear()
+        return self.predict_with_refs(
+            image, refs_arrays, check_stop, candidate_limit=candidate_limit, refs_paths=refs if refs_arrays else ()
+        )
+
+
+class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
+    """TRAIN-009 `ortho_dual_pga`: v5 + orthogonal 3-slot (Raw / Naive-Static / Clean-LogPOD4) + 7-ch Simplex PGA."""
+
+    arm_name = "ortho_dual_pga"
+    arch_name = "multimag_phys_v5_ortho"
+
+    def __init__(
+        self,
+        weights,
+        device,
+        group,
+        magnification,
+        images,
+        context,
+        *,
+        v5_band_mode: str = "full100",
+        v5_z_min_mm: float = 0.0,
+        v5_z_max_mm: float = 100.0,
+    ):
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        if state.get("arm") != "ortho_dual_pga" or state.get("step") != 400 or "ema" not in state:
+            raise ValueError("Ortho-Dual-PGA 需要 TRAIN-009 ortho_dual_pga Step 400 EMA 权重。")
+        self.net = to_fast_v4(
+            MultiMagPhysV5OrthoNet(seed=TRAIN009_SEED, use_level2_cross_slot=True), device
+        ).eval()
+        self.net.load_state_dict(state["ema"], strict=True)
+        self._init_common(
+            device, group, magnification, images, context,
+            v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+        )
+
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+        check_stop()
+        rb, rv, rp, rc = spatial_features_v5_gpu(
+            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        )
+        opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
+        zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
+
+        bg_in = {}
+        spv_out = ppv_out = None
+        p_bg_np = None
+        if bg_bundle is not None:
+            naive_bg, pod_bg, pod_rel, mad_t, neff_t = bg_bundle
+            tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
+
+            s_bg = naive_bg.float()
+            s_rel = torch.ones_like(s_bg)
+            s_r4 = _res4_exact(tgt_t, s_bg, s_rel)
+            spv, sp2, sppoly, spcpx = propagation_residual_v5_gpu(
+                padded, s_bg, s_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
+            )
+
+            p_bg = pod_bg.float()
+            p_rel = pod_rel.float()
+            p_r4 = _res4_exact(tgt_t, p_bg, p_rel)
+            ppv, pp2, pppoly, ppcpx = propagation_residual_v5_gpu(
+                padded, p_bg, p_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
+            )
+
+            s_phys, p_phys, _ = build_ortho_phys_s2(
+                tgt_t, s_bg, p_bg, mad_t, neff_t, has_static=True, has_pod=True
+            )
+            spv_out = spv.unsqueeze(0)
+            ppv_out = ppv.unsqueeze(0)
+            bg_in = {
+                "static_res_4ch": s_r4.unsqueeze(0),
+                "static_prop_vol_s2": spv_out,
+                "static_prop_2d_s2": sp2.unsqueeze(0),
+                "static_prop_poly_s2": sppoly.unsqueeze(0),
+                "static_prop_cpx_s2": spcpx.unsqueeze(0),
+                "static_phys_s2": s_phys,
+                "pod_res_4ch": p_r4.unsqueeze(0),
+                "pod_prop_vol_s2": ppv_out,
+                "pod_prop_2d_s2": pp2.unsqueeze(0),
+                "pod_prop_poly_s2": pppoly.unsqueeze(0),
+                "pod_prop_cpx_s2": ppcpx.unsqueeze(0),
+                "pod_phys_s2": p_phys,
+            }
+            p_bg_np = p_bg[:height, :width].detach().cpu().numpy().astype(np.float32)
+
+        check_stop()
+        with torch.amp.autocast("cuda", dtype=self.dtype):
+            heads = self.net(
+                rb.unsqueeze(0), rv.unsqueeze(0),
+                raw_poly_s2=rp.unsqueeze(0), raw_cpx_s2=rc.unsqueeze(0),
+                optics=opt, z_range=zr_t, return_aux=False, return_gate_maps=True, **bg_in,
+            )
+
+        fg_s2 = torch.maximum(
+            torch.sigmoid(heads["vote_20"][0, 0].float()).amax(dim=0),
+            torch.sigmoid(heads["3d_20"][0, 0].float()).amax(dim=0),
+        )
+        fg_full = torch.nn.functional.interpolate(
+            fg_s2[None, None], size=padded.shape, mode="bilinear", align_corners=False
+        )[0, 0, :height, :width].clamp(0.0, 1.0)
+        attn_np = fg_full.detach().cpu().numpy().astype(np.float32, copy=False)
+
+        gmaps = heads.get("gate_maps") or {}
+        alpha_pod = gmaps.get("alpha_pod")
+        sw = gmaps.get("slot_weights_3d")
+        sw_maps = None
+        if sw is not None:
+            sw_2d = sw.float().mean(dim=2)[0]  # (3, H/2, W/2)
+            sw_maps = {
+                "w_raw": (sw_2d[0].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                "w_static": (sw_2d[1].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                "w_pod": (sw_2d[2].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+            }
+
+        if spv_out is not None and ppv_out is not None and sw is not None:
+            sw_f = sw.float()
+            w_s, w_p = sw_f[:, 1:2], sw_f[:, 2:3]
+            prop_dec = ((w_s * spv_out.float() + w_p * ppv_out.float()) / (w_s + w_p).clamp_min(1e-4)).to(dtype=ppv_out.dtype)
+        else:
+            prop_dec = ppv_out if ppv_out is not None else spv_out
+
+        review_ctx = {
+            "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
+            "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
+            "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
+            "alpha_pod_s2": alpha_pod[0, 0].float().detach().cpu().numpy() if alpha_pod is not None else None,
+            "bg_dn": p_bg_np,
+            "z_min_mm": float(z_lo),
+            "z_max_mm": float(z_hi),
+        }
+        cands = decode_phys_v5(
+            heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=prop_dec,
+            pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
+            limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
+        )
+        del rb, rv, rp, rc, bg_in, spv_out, ppv_out, prop_dec, heads
+        return cands, attn_np, review_ctx, sw_maps
+
+
+class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
+    """TRAIN-009 `clean_pod4`: v5 + single Clean-LogPOD4 background slot (fastest, zero slow_fp erasure)."""
+
+    arm_name = "clean_pod4"
+    arch_name = "multimag_phys_v5"
+
+    def __init__(
+        self,
+        weights,
+        device,
+        group,
+        magnification,
+        images,
+        context,
+        *,
+        v5_band_mode: str = "full100",
+        v5_z_min_mm: float = 0.0,
+        v5_z_max_mm: float = 100.0,
+    ):
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        if state.get("arm") != "clean_pod4" or state.get("step") != 400 or "ema" not in state:
+            raise ValueError("Clean-LogPOD4 需要 TRAIN-009 clean_pod4 Step 400 EMA 权重。")
+        self.net = to_fast_v4(
+            MultiMagPhysV5Net(seed=TRAIN009_SEED, use_level2_cross_slot=False), device
+        ).eval()
+        self.net.load_state_dict(state["ema"], strict=True)
+        self._init_common(
+            device, group, magnification, images, context,
+            v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+        )
+
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+        check_stop()
+        rb, rv, rp, rc = spatial_features_v5_gpu(
+            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        )
+        opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
+        zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
+
+        bg_in = {}
+        ppv_out = None
+        p_bg_np = None
+        if bg_bundle is not None:
+            _naive_bg, pod_bg, pod_rel, _mad_t, _neff_t = bg_bundle
+            tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
+            p_bg = pod_bg.float()
+            p_rel = pod_rel.float()
+            p_r4 = _res4_exact(tgt_t, p_bg, p_rel)
+            ppv, pp2, pppoly, ppcpx = propagation_residual_v5_gpu(
+                padded, p_bg, p_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
+            )
+            ppv_out = ppv.unsqueeze(0)
+            bg_in = {
+                "pod_res_4ch": p_r4.unsqueeze(0),
+                "pod_prop_vol_s2": ppv_out,
+                "pod_prop_2d_s2": pp2.unsqueeze(0),
+                "pod_prop_poly_s2": pppoly.unsqueeze(0),
+                "pod_prop_cpx_s2": ppcpx.unsqueeze(0),
+            }
+            p_bg_np = p_bg[:height, :width].detach().cpu().numpy().astype(np.float32)
+
+        check_stop()
+        with torch.amp.autocast("cuda", dtype=self.dtype):
+            heads = self.net(
+                rb.unsqueeze(0), rv.unsqueeze(0),
+                raw_poly_s2=rp.unsqueeze(0), raw_cpx_s2=rc.unsqueeze(0),
+                optics=opt, z_range=zr_t, return_aux=False, return_gate_maps=False, **bg_in,
+            )
+
+        fg_s2 = torch.maximum(
+            torch.sigmoid(heads["vote_20"][0, 0].float()).amax(dim=0),
+            torch.sigmoid(heads["3d_20"][0, 0].float()).amax(dim=0),
+        )
+        fg_full = torch.nn.functional.interpolate(
+            fg_s2[None, None], size=padded.shape, mode="bilinear", align_corners=False
+        )[0, 0, :height, :width].clamp(0.0, 1.0)
+        attn_np = fg_full.detach().cpu().numpy().astype(np.float32, copy=False)
+
+        review_ctx = {
+            "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
+            "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
+            "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
+            "alpha_pod_s2": None,
+            "bg_dn": p_bg_np,
+            "z_min_mm": float(z_lo),
+            "z_max_mm": float(z_hi),
+        }
+        cands = decode_phys_v5(
+            heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv_out,
+            pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
+            limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
+        )
+        del rb, rv, rp, rc, bg_in, ppv_out, heads
+        return cands, attn_np, review_ctx, None

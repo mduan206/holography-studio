@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from backend.config import (
+    LEGACY_PIPELINE_ALIASES,
     SUPPORTED_FOCUS_MODES,
     SUPPORTED_OPTICS,
     SUPPORTED_PIPELINES,
@@ -37,7 +38,7 @@ class AllFocusConfig(BaseModel):
 
 class JobCreateRequest(BaseModel):
     name: str | None = Field(default=None, description="任务显示名称")
-    pipeline: str = Field(default="holoresnet_v4_dual_pga", description="模型管道")
+    pipeline: str = Field(default="ortho_dual_pga", description="模型管道")
     optics: str = Field(default="CF4", description="光学组 (CF2/CF3/CF4/CF5)")
     optical_magnification: float | None = Field(default=None, description="手动覆盖放大倍率；为空则用标定中位数")
     lens_calibration: str | None = Field(default=None, description="lens_calibration.json 绝对路径")
@@ -70,9 +71,9 @@ class JobCreateRequest(BaseModel):
     large_particle_soot_review: bool | dict[str, Any] = Field(
         default=True, description="是否启用 ALGO-003 大颗粒防烟炱物理复查器 (LP-SRV v2)"
     )
-    v5_band_mode: Literal["full100", "band_5cm", "stitch_2band"] = Field(
+    v5_band_mode: Literal["full100", "native", "band_5cm", "stitch_2band"] = Field(
         default="full100",
-        description="HoloResNet v5 深度工作带模式：full100 (0–100 mm) / band_5cm (可平移 5 cm 加密带) / stitch_2band (双 5 cm 拼接)",
+        description="v5 / TRAIN-009 深度工作带模式：full100 (0–100 mm) / native (按倍率原生训练带) / band_5cm (可平移 5 cm 加密带) / stitch_2band (双 5 cm 拼接)",
     )
     v5_z_min_mm: float = Field(default=0.0, ge=0.0, le=95.0, description="v5 band_5cm 模式工作带下界 (mm)")
     v5_z_max_mm: float = Field(default=100.0, ge=5.0, le=100.0, description="v5 band_5cm 模式工作带上界 (mm)")
@@ -82,9 +83,13 @@ class JobCreateRequest(BaseModel):
     @field_validator("pipeline")
     @classmethod
     def _check_pipeline(cls, v: str) -> str:
-        if v not in SUPPORTED_PIPELINES:
-            raise ValueError(f"Unsupported pipeline '{v}'. Must be one of {SUPPORTED_PIPELINES}")
-        return v
+        resolved = LEGACY_PIPELINE_ALIASES.get(v, v)
+        if resolved not in SUPPORTED_PIPELINES:
+            raise ValueError(
+                f"Unsupported pipeline '{v}'. Must be one of {SUPPORTED_PIPELINES} "
+                f"(or legacy aliases {tuple(LEGACY_PIPELINE_ALIASES.keys())})"
+            )
+        return resolved
 
     @field_validator("optics")
     @classmethod

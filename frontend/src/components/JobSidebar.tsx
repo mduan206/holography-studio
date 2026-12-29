@@ -40,11 +40,16 @@ const DEMO_DIR = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4`;
 const DEMO_MASK_REF = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4\MgCF4-1400.tiff`;
 
 const PIPELINE_LABELS: Record<string, string> = {
-  holoresnet_v5_phys: 'v5 Phys（最新推荐 · 复数脊度+5cm带）',
-  holoresnet_v4_dual_pga: 'v4 Dual-PGA（冻结基线 · 物理门控）',
+  ortho_dual_pga: 'Ortho-Dual-PGA（TRAIN-009 推荐 · 正交三槽竞争路由）',
+  clean_pod4: 'Clean-LogPOD4（TRAIN-009 极速 · 无误杀高召回单槽）',
+  holoresnet_v5_phys: 'v5 Phys（TRAIN-007 对照 · 复数脊度+5cm带）',
   holoresnet_v4_raw_only: 'v4 Raw-Only（纯单帧无参考）',
-  holoresnet_b5: 'B5 Step600（历史基线）',
+  // Backward-compatible labels for historical DuckDB job records
+  holoresnet_v4_dual_pga: 'v4 Dual-PGA（兼容别名 → Ortho-Dual-PGA）',
+  holoresnet_b5: 'B5 Step600（兼容别名 → Clean-LogPOD4）',
 };
+
+const V5_BAND_PIPELINES = new Set(['ortho_dual_pga', 'clean_pod4', 'holoresnet_v5_phys']);
 
 /** Square MATLAB-like status tags: light fill, dark text, 1px border. */
 const STATUS_STYLE: Record<string, { label: string; style: React.CSSProperties }> = {
@@ -91,8 +96,8 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
   const [browseLoading, setBrowseLoading] = useState(false);
 
   const [jobName, setJobName] = useState('');
-  const [pipeline, setPipeline] = useState('holoresnet_v5_phys');
-  const [v5BandMode, setV5BandMode] = useState<'full100' | 'band_5cm' | 'stitch_2band'>('full100');
+  const [pipeline, setPipeline] = useState('ortho_dual_pga');
+  const [v5BandMode, setV5BandMode] = useState<'full100' | 'native' | 'band_5cm' | 'stitch_2band'>('full100');
   const [v5ZMin, setV5ZMin] = useState(30);
   const [v5ZMax, setV5ZMax] = useState(80);
   const [optics, setOptics] = useState('CF4');
@@ -328,9 +333,9 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
         b5_score_threshold: denseK600Enabled ? denseScoreThreshold : null,
         physical_focus: {
           mode: focusMode,
-          start_mm: pipeline === 'holoresnet_v5_phys' && v5BandMode === 'band_5cm' ? Math.max(0, v5ZMin) : 0.0,
+          start_mm: V5_BAND_PIPELINES.has(pipeline) && v5BandMode === 'band_5cm' ? Math.max(0, v5ZMin) : 0.0,
           stop_mm:
-            pipeline === 'holoresnet_v5_phys' && v5BandMode === 'band_5cm'
+            V5_BAND_PIPELINES.has(pipeline) && v5BandMode === 'band_5cm'
               ? Math.min(100, Math.max(v5ZMin + 5, v5ZMax))
               : focusMode === 'particles' && complexPhysicalFocus
                 ? 100.0
@@ -655,7 +660,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
               <div className="pt-1.5">
                 <label className="ml-label">推理模型管道 (Pipeline)</label>
                 <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} className="ml-select w-full">
-                  {(capabilities?.pipelines ?? ['holoresnet_v5_phys', 'holoresnet_v4_dual_pga', 'holoresnet_v4_raw_only', 'holoresnet_b5']).map((p) => (
+                  {(capabilities?.pipelines ?? ['ortho_dual_pga', 'clean_pod4', 'holoresnet_v5_phys', 'holoresnet_v4_raw_only']).map((p) => (
                     <option key={p} value={p}>
                       {PIPELINE_LABELS[p] ?? p}
                     </option>
@@ -663,16 +668,17 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
                 </select>
               </div>
 
-              {pipeline === 'holoresnet_v5_phys' && (
+              {V5_BAND_PIPELINES.has(pipeline) && (
                 <div className="p-1.5 border bg-[#F5F9FD] space-y-1.5" style={{ borderColor: '#B8D3EA' }}>
                   <div>
-                    <label className="ml-label !text-[#00457C]">v5 深度工作带 (Depth Band)</label>
+                    <label className="ml-label !text-[#00457C]">v5 / TRAIN-009 深度工作带 (Depth Band)</label>
                     <select
                       value={v5BandMode}
-                      onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'band_5cm' | 'stitch_2band')}
+                      onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'native' | 'band_5cm' | 'stitch_2band')}
                       className="ml-select w-full"
                     >
                       <option value="full100">全量 0–100 mm（常规推荐）</option>
+                      <option value="native">倍率原生训练带（CF2/3:0–100 · CF4:0–80 · CF5:0–30 mm）</option>
                       <option value="band_5cm">可平移 5 cm 加密带（dz=0.25mm · 精度翻倍）</option>
                       <option value="stitch_2band">双 5 cm 拼接 0–100 mm（高倍率/低亮极致）</option>
                     </select>

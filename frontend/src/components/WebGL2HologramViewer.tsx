@@ -19,7 +19,7 @@ import { api } from '../api/client';
 import type { FrameSummary, ParticleRecord, RawDiagResult } from '../api/types';
 
 type BaseViewMode = 'zslice' | 'all_focus' | 'raw';
-type DiagOverlayMode = 'none' | 'alpha_pod' | 'alpha_static' | 'focus_attn';
+type DiagOverlayMode = 'none' | 'alpha_pod' | 'alpha_static' | 'focus_attn' | 'w_raw' | 'w_static' | 'w_pod';
 
 /** MATLAB-style axes margins around the image (room for tick labels). */
 const AX_PAD_X = 44;
@@ -823,6 +823,15 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
                   </option>
                   <option value="focus_attn" disabled={!availableDiags.includes('focus_attn')}>
                     focus_attn (聚焦注意力)
+                  </option>
+                  <option value="w_pod" disabled={!availableDiags.includes('w_pod')}>
+                    w_pod (Simplex Clean-POD4 权重)
+                  </option>
+                  <option value="w_static" disabled={!availableDiags.includes('w_static')}>
+                    w_static (Simplex 静态均值权重)
+                  </option>
+                  <option value="w_raw" disabled={!availableDiags.includes('w_raw')}>
+                    w_raw (Simplex 原始帧锚点权重)
                   </option>
                 </select>
               </div>

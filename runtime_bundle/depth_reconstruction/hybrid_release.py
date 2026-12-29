@@ -22,9 +22,12 @@ V4_B5_PIPELINE = "holoresnet_v4_dual_b5"
 V4_PGA_PIPELINE = "holoresnet_v4_dual_pga"
 V4_RAW_PIPELINE = "holoresnet_v4_raw_only"
 V5_PHYS_PIPELINE = "holoresnet_v5_phys"
+ORTHO_PGA_PIPELINE = "ortho_dual_pga"
+CLEAN_POD4_PIPELINE = "clean_pod4"
 V4_B5_RELEASE = "2026-12-24"
 V5_RELEASE = "2026-12-27"
-B5_PIPELINES = (B5_PIPELINE, V4_PGA_PIPELINE, V4_RAW_PIPELINE, V5_PHYS_PIPELINE)
+TRAIN009_RELEASE = "2026-12-29"
+B5_PIPELINES = (ORTHO_PGA_PIPELINE, CLEAN_POD4_PIPELINE, V5_PHYS_PIPELINE, V4_RAW_PIPELINE)
 B5_CANDIDATE_BUDGET = 350
 B5_DECODE_LIMIT = 600
 OVERLAP3D_PIPELINE = "v2_3d20_s2"
@@ -54,10 +57,15 @@ ASSETS = {
                             "aa919bf769e8a8aa2410c15904c5cff14f63775a7a5544bda34aaf7cf79c4f89"),
     PHYS_DEFORM_PIPELINE: (PHYS_DEFORM_WEIGHTS / "phys_deform_v3_step2400_ema.pt",
                            "c8019127a25cb82fd374040592498c3806ebadef80311d390853a183a2507471"),
-    B5_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/b5_step600_ema.pt",
-                  "8873601356d13416d90e57abdf0d735fc2353b765136d7b4323dc19dd61afbe8"),
-    V4_PGA_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v4_dual_pga_step400_ema.pt",
-                      "a883e2b33990b45970e9f886f696486e93e91ac69c750ceeac53198c5f1f52e8"),
+    ORTHO_PGA_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_ortho_dual_pga_step400_ema.pt",
+                         "8e4afce12d8fb7be6ab3b0117028ed635f89c8594ca4cfc1c2d96aa01dd2c6a4"),
+    CLEAN_POD4_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_clean_pod4_step400_ema.pt",
+                          "f4aa2e8e689a6b06fddf796e6ce22ffe6638e9e7df808682ec16d69755e9ebbc"),
+    # Backward-compatible aliases pointing to TRAIN-009 replacements
+    V4_PGA_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_ortho_dual_pga_step400_ema.pt",
+                      "8e4afce12d8fb7be6ab3b0117028ed635f89c8594ca4cfc1c2d96aa01dd2c6a4"),
+    B5_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_clean_pod4_step400_ema.pt",
+                  "f4aa2e8e689a6b06fddf796e6ce22ffe6638e9e7df808682ec16d69755e9ebbc"),
     V4_RAW_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v4_raw_only_step400_ema.pt",
                       "57ce471539552a50481d5b64a7835df9ec47a49f3fa6e2f512794b7251eba604"),
     V5_PHYS_PIPELINE: (Path(__file__).resolve().parent / "holoresnet_b5_weights/v5_phys_step100_ema.pt",
@@ -107,11 +115,13 @@ def b5_score_threshold(value):
 
 
 def upgrade_hybrid_pipeline(pipeline):
-    return {"automatic": B5_PIPELINE, "gated_a2": B5_PIPELINE, "current40": OVERLAP3D_PIPELINE,
+    return {"automatic": CLEAN_POD4_PIPELINE, "gated_a2": CLEAN_POD4_PIPELINE, "current40": OVERLAP3D_PIPELINE,
             "current": V4_RAW_PIPELINE,
-            "difference_only": V4_PGA_PIPELINE,
-            V4_B5_PIPELINE: V4_PGA_PIPELINE,
-            OVERLAP3D_T3_PIPELINE: V4_PGA_PIPELINE,
+            "difference_only": ORTHO_PGA_PIPELINE,
+            B5_PIPELINE: CLEAN_POD4_PIPELINE,
+            V4_PGA_PIPELINE: ORTHO_PGA_PIPELINE,
+            V4_B5_PIPELINE: ORTHO_PGA_PIPELINE,
+            OVERLAP3D_T3_PIPELINE: ORTHO_PGA_PIPELINE,
             RADIAL_PIPELINE: PHYS_DEFORM_PIPELINE,
             IRREGULAR_PIPELINE: PHYS_DEFORM_PIPELINE}.get(pipeline, pipeline)
 

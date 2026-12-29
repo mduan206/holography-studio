@@ -43,15 +43,17 @@ class WarmModelRegistry:
             "alpha_static": None,
             "alpha_pod": None,
             "focus_attn": None,
+            "w_raw": None,
+            "w_static": None,
+            "w_pod": None,
         }
         self._installed = False
         self._worker_mod = None
         self._lru_reader = None
 
     def clear_latest_diagnostics(self) -> None:
-        self._latest_diag["alpha_static"] = None
-        self._latest_diag["alpha_pod"] = None
-        self._latest_diag["focus_attn"] = None
+        for k in self._latest_diag:
+            self._latest_diag[k] = None
 
     def snapshot_diagnostics(self) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {}
@@ -149,6 +151,8 @@ class WarmModelRegistry:
         OrigV4Raw = hb5.HoloResNetV4RawDetector
         OrigB5 = hb5.HoloResNetB5Detector
         OrigV5Phys = getattr(hb5, "HoloResNetV5PhysDetector", None)
+        OrigOrthoPGA = getattr(hb5, "HoloResNetOrthoDualPGADetector", None)
+        OrigCleanPod4 = getattr(hb5, "HoloResNetCleanPod4Detector", None)
 
         def _make_gate_hook(slot_name: str):
             def _hook(_mod, _inp, output):
@@ -321,6 +325,105 @@ class WarmModelRegistry:
                     return out
 
             hb5.HoloResNetV5PhysDetector = WarmV5PhysDetector
+
+        if OrigOrthoPGA is not None:
+            class WarmOrthoDualPGADetector(OrigOrthoPGA):
+                def __init__(
+                    self,
+                    weights,
+                    device,
+                    group,
+                    magnification,
+                    images,
+                    context,
+                    *,
+                    v5_band_mode: str = "full100",
+                    v5_z_min_mm: float = 0.0,
+                    v5_z_max_mm: float = 100.0,
+                ):
+                    key = ("ortho_dual_pga", str(Path(weights).resolve()), str(device))
+
+                    def _load():
+                        state = torch.load(weights, map_location="cpu", weights_only=True)
+                        if state.get("arm") != "ortho_dual_pga" or state.get("step") != 400 or "ema" not in state:
+                            raise ValueError("Ortho-Dual-PGA 需要 TRAIN-009 ortho_dual_pga Step 400 EMA 权重。")
+                        net = hb5.to_fast_v4(
+                            hb5.MultiMagPhysV5OrthoNet(seed=hb5.TRAIN009_SEED, use_level2_cross_slot=True), device
+                        ).eval()
+                        net.load_state_dict(state["ema"], strict=True)
+                        net.phys_rel_static.register_forward_hook(_make_gate_hook("alpha_static"))
+                        net.phys_rel_pod.register_forward_hook(_make_gate_hook("alpha_pod"))
+                        return net, {"seed": hb5.TRAIN009_SEED, "step": state.get("step", 400)}
+
+                    self.net, _ = registry._get_or_load_net(key, _load)
+                    self._init_common(
+                        device, group, magnification, images, context,
+                        v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                    )
+                    self.references = StudioReferenceSelector(images, context)
+
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                    from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                    FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                    FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                    registry.clear_latest_diagnostics()
+                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    if self.last_focus_attn_map is not None:
+                        arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                        registry._latest_diag["focus_attn"] = arr
+                    if self.last_slot_weights_maps:
+                        for sw_k, sw_arr in self.last_slot_weights_maps.items():
+                            registry._latest_diag[sw_k] = sw_arr
+                    return out
+
+            hb5.HoloResNetOrthoDualPGADetector = WarmOrthoDualPGADetector
+
+        if OrigCleanPod4 is not None:
+            class WarmCleanPod4Detector(OrigCleanPod4):
+                def __init__(
+                    self,
+                    weights,
+                    device,
+                    group,
+                    magnification,
+                    images,
+                    context,
+                    *,
+                    v5_band_mode: str = "full100",
+                    v5_z_min_mm: float = 0.0,
+                    v5_z_max_mm: float = 100.0,
+                ):
+                    key = ("clean_pod4", str(Path(weights).resolve()), str(device))
+
+                    def _load():
+                        state = torch.load(weights, map_location="cpu", weights_only=True)
+                        if state.get("arm") != "clean_pod4" or state.get("step") != 400 or "ema" not in state:
+                            raise ValueError("Clean-LogPOD4 需要 TRAIN-009 clean_pod4 Step 400 EMA 权重。")
+                        net = hb5.to_fast_v4(
+                            hb5.MultiMagPhysV5Net(seed=hb5.TRAIN009_SEED, use_level2_cross_slot=False), device
+                        ).eval()
+                        net.load_state_dict(state["ema"], strict=True)
+                        return net, {"seed": hb5.TRAIN009_SEED, "step": state.get("step", 400)}
+
+                    self.net, _ = registry._get_or_load_net(key, _load)
+                    self._init_common(
+                        device, group, magnification, images, context,
+                        v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                    )
+                    self.references = StudioReferenceSelector(images, context)
+
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                    from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                    FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                    FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                    registry.clear_latest_diagnostics()
+                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    if self.last_focus_attn_map is not None:
+                        arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                        registry._latest_diag["focus_attn"] = arr
+                    return out
+
+            hb5.HoloResNetCleanPod4Detector = WarmCleanPod4Detector
 
 
 WARM_REGISTRY = WarmModelRegistry()

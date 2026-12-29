@@ -591,6 +591,8 @@ def install_phase1_cpp_accelerators(*, fast_png_compress: bool = True):
     hybrid_physical_focus.measure_at_focus = measure_at_focus_fast
 
     # 4. Strike #2b: GPU-resident ALL_FOCUS composition + fast fused batch propagation for substrate/scans
+    if hybrid_all_focus.compose_focus is not compose_focus_fast:
+        compose_focus_fast._orig_compose_focus = hybrid_all_focus.compose_focus
     hybrid_all_focus.compose_focus = compose_focus_fast
 
     from holography_core.propagation import AngularSpectrumReconstructor

@@ -211,8 +211,10 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             "calibrations": _discover_calibrations(),
             "runtime_bundle_active": RUNTIME_BUNDLE_ACTIVE,
             "algorithms": [
-                "HoloResNet v5 Phys (step100 EMA + B4_LogBand + Movable 5cm Band)",
-                "v4_dual_pga_step400_ema + decode_v3",
+                "Ortho-Dual-PGA (TRAIN-009 · 3-Slot Raw/Naive-Static/Clean-LogPOD4 + 7-ch Simplex PGA)",
+                "Clean-LogPOD4 (TRAIN-009 · Single-Slot High-Recall Clean-LogPOD4)",
+                "HoloResNet v5 Phys (TRAIN-007 · step100 EMA + B4_LogBand + Movable 5cm Band)",
+                "HoloResNet v4 Raw-Only (Single-Frame Reference-Free Baseline)",
                 "ALGO-003 LP-SRV v2 (>=100um soot review)",
                 "ALGO-004 Complex Cascade Focus A3c (ToG/GoG -> Dubois-Tenengrad)",
                 "ALGO-005 Morph Subpx FWHM Segmentation S3 v2",
