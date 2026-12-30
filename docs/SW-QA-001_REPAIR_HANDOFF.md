@@ -48,3 +48,23 @@ cargo build --release --offline --manifest-path desktop/src-tauri/Cargo.toml
 - Studio 历史列表按页取回，套件监控跟踪全部任务，38 段均可进入六模型对比。批量入队时聚合前端刷新请求。
 - CLI 的 `--expected-data-dir` 校验实际服务及数据库路径。`--expected-segments 38 --expected-frames 684` 在提交前阻挡不完整的扫描结果。等待模式只有全部子任务完成且总帧数吻合才返回成功，汇总 CSV 采用原子替换。
 - 已实测桌面端 8877 与 Web 8878 的自定义端口。关闭隔离桌面实例后，日志记录 Uvicorn 正常停服并释放端口。全量任务的隔离预检和最终产物核对脚本见工作站归档。
+
+## 正式套件验收
+
+北京时间 2026-12-31 06:46:59，套件 suite_20261231_044138_66539a 通过主库数据验收。
+
+- 数据来自 E:\Lab_data\测试集_18帧。13 个工况拆成 38 段，原始 684 帧在 6 个模型下共执行 228 项、4,104 帧。全部完成，0 失败、0 丢帧。
+- 采用 balanced 存储、by_model 调度和 learned 聚焦。逐任务核对有序源帧、DuckDB 帧清单、CSV 与 Parquet 粒子数、JPEG 和诊断产物。另行复扫原目录，确认 684 个唯一源文件在每个模型下均按原顺序落盘一次，38 段的光学组均一致。
+- 通过 Studio 接口回读全部 228 项的 2D 图、3D 点云和诊断热图。六模型均通过 Z 切片回读，38 段均能生成六模型对比统计。主库历史可读取 254 项，包含原有 26 项和本批 228 项。
+- 228 项结果目录合计 4,838,009,768 字节（4.51 GiB）。验收时整个主数据目录为 9,403,904,470 字节（8.76 GiB），其中 DuckDB 为 311,963,648 字节。
+- 主数据目录 E:\processing program\holoresnet_studio\studio_data。汇总 CSV 已发布至 E:\Proc_data\testset18_all6models_summary.csv，包含 228 条记录。SHA-256 为 659040898e93b581dfe2485d6648bbeeb6f76929caa903b7b10e1841f5111646。
+- 正式运行与逐帧数据验收用时约 125.4 分钟。逐项及 Studio 回读证据见工作站归档的 testset18_production_verified.json、testset18_studio_readability.json。
+
+| 模型 | 子任务 | 帧数 | 检出颗粒 | 有效定径颗粒 | 结果目录 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| planb_selective_sup | 38 | 684 | 205,659 | 157,321 | 0.81 GiB |
+| planb_nested_sup | 38 | 684 | 205,777 | 157,430 | 0.80 GiB |
+| planb_nested_selfsup | 38 | 684 | 206,371 | 157,450 | 0.80 GiB |
+| clean_pod4 | 38 | 684 | 206,950 | 157,556 | 0.56 GiB |
+| ortho_dual_pga | 38 | 684 | 210,819 | 164,502 | 0.81 GiB |
+| holoresnet_v5_phys | 38 | 684 | 226,248 | 178,652 | 0.71 GiB |
