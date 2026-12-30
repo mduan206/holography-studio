@@ -1,12 +1,12 @@
-# HoloResNet Studio (v1.2)
+# HoloResNet Studio
 
 高性能数字全息颗粒三维定位、复数波前精聚焦、全形态定径与可解释诊断科研软件平台（**C++17 / OpenMP / CUDA + FastAPI / DuckDB / Parquet + React / TypeScript / WebGL2 / Three.js / ECharts + Tauri v2**）。
 
-> **自包含仓库**：`runtime_bundle/` 已打包最小必需推理核心、**`HoloResNet v5 Phys` / `v4 Dual-PGA` / `v4 Raw-Only` / `B5`** 四套冻结权重（带 SHA-256 强校验，约 `27 MB`）及 `CF2 / CF3 / CF4` 标准镜头标定文件，组员 `git clone` 后按部署文档即可独立运行。
+> `runtime_bundle/` 包含六个当前推理管道及 `CF2 / CF3 / CF4` 标定。默认模型为 PlanB-Selective，另有 PlanB-Nested、PlanB-SelfSup、Clean-LogPOD4、Ortho-Dual-PGA 和 v5 Phys。旧模型名称仍支持提交兼容。软件审查结果、修复边界、回归命令和恢复方法见 [SW-QA-001 交接](docs/SW-QA-001_REPAIR_HANDOFF.md)。
 
 ---
 
-## 本版融入的最新算法进展（Track A → Track C）
+## 历史 v1.2 算法进展（Track A → Track C）
 
 | 模块代号 | 核心算法能力 | 已验证收益 | 软件内入口 |
 |---|---|---|---|

@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+
+from backend.batch_suite import parse_frame_number
+
+
+def source_frame_ticks(images: list[str]) -> dict[int, int]:
+    """Use camera frame numbers for a single, ordered recording when its naming supports them."""
+    ticks: dict[int, int] = {}
+    identity = None
+    previous = None
+    for index, image in enumerate(images, 1):
+        path = Path(image)
+        series, tick = parse_frame_number(path)
+        current = (path.parent, series)
+        if tick is None or (identity is not None and current != identity) or (previous is not None and tick <= previous):
+            return {}
+        ticks[index] = tick
+        previous, identity = tick, current
+    return ticks
 
 
 def compute_3d_tracks(
@@ -18,6 +37,7 @@ def compute_3d_tracks(
     max_diam_ratio: float = 2.4,
     max_frame_gap: int = 1,
     min_track_len: int = 2,
+    frame_ticks: dict[int, int] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[tuple[int, int], int]]:
     """Associate 3D particles across consecutive frames and compute velocity & diameter evolution.
 
@@ -38,6 +58,9 @@ def compute_3d_tracks(
 
     dt_s = 1.0 / max(1e-3, float(fps_hz))
     dt_ms = dt_s * 1000.0
+    ticks = frame_ticks or {idx: idx for idx in frame_indices}
+    if not all(idx in ticks for idx in frame_indices):
+        raise ValueError("追踪帧缺少时间索引")
 
     # Active tracks: dict[track_id, list[point_dict]]
     next_tid = 1
@@ -92,7 +115,7 @@ def compute_3d_tracks(
         for i, tid in enumerate(act_ids):
             pts = active[tid]
             last = pts[-1]
-            df = fidx - last["frame_index"]
+            df = ticks[fidx] - ticks[last["frame_index"]]
             if df <= 0:
                 continue
 
@@ -102,7 +125,7 @@ def compute_3d_tracks(
             pred_z = last["z_mm"]
             if len(pts) >= 2:
                 prev = pts[-2]
-                prev_df = max(1, last["frame_index"] - prev["frame_index"])
+                prev_df = ticks[last["frame_index"]] - ticks[prev["frame_index"]]
                 pred_x += (last["x_um"] - prev["x_um"]) / prev_df * df
                 pred_y += (last["y_um"] - prev["y_um"]) / prev_df * df
                 pred_z += (last["z_mm"] - prev["z_mm"]) / prev_df * df
@@ -160,12 +183,13 @@ def compute_3d_tracks(
         total_disp_mm = 0.0
 
         enriched_pts: list[dict[str, Any]] = []
+        valid_diams = []
         for k, pt in enumerate(pts):
             assignment[(pt["frame_index"], pt["particle_id"])] = new_tid
             vx = vy = vz = spd = None
             if k > 0:
                 prev = pts[k - 1]
-                df = max(1, pt["frame_index"] - prev["frame_index"])
+                df = ticks[pt["frame_index"]] - ticks[prev["frame_index"]]
                 dt = df * dt_s
                 dx_mm = (pt["x_um"] - prev["x_um"]) / 1000.0
                 dy_mm = (pt["y_um"] - prev["y_um"]) / 1000.0
@@ -181,10 +205,13 @@ def compute_3d_tracks(
                 vzs.append(vz)
                 speeds.append(spd)
 
+            t_ms = (ticks[pt["frame_index"]] - ticks[pts[0]["frame_index"]]) * dt_ms
+            if pt["diameter_um"] is not None:
+                valid_diams.append((t_ms, pt["diameter_um"]))
             enriched_pts.append(
                 {
                     **pt,
-                    "t_ms": round((pt["frame_index"] - pts[0]["frame_index"]) * dt_ms, 4),
+                    "t_ms": round(t_ms, 6),
                     "vx_mm_s": round(vx, 3) if vx is not None else None,
                     "vy_mm_s": round(vy, 3) if vy is not None else None,
                     "vz_mm_s": round(vz, 3) if vz is not None else None,
@@ -192,7 +219,6 @@ def compute_3d_tracks(
                 }
             )
 
-        valid_diams = [(ep["t_ms"], ep["diameter_um"]) for ep in enriched_pts if ep["diameter_um"] is not None]
         start_d = valid_diams[0][1] if valid_diams else None
         end_d = valid_diams[-1][1] if valid_diams else None
         mean_d = float(np.mean([v[1] for v in valid_diams])) if valid_diams else None

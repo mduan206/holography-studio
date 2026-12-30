@@ -116,6 +116,8 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
   const [tracksPanelOpen, setTracksPanelOpen] = useState(true);
   const [selectedTrackId, setSelectedTrackId] = useState<number | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const cloudRequest = useRef(0);
 
   const sceneRefs = useRef<{
     scene: THREE.Scene;
@@ -127,12 +129,15 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
   } | null>(null);
 
   const loadCloudAndTracks = (targetJobId: string, vOnly: boolean) => {
+    const request = ++cloudRequest.current;
+    setLoadError(null);
     setLoading(true);
     Promise.all([
       api.pointCloud(targetJobId, { valid_only: vOnly, max_points: 120000 }),
-      api.listTracks(targetJobId).catch(() => ({ job_id: targetJobId, fps_hz: null, track_count: 0, tracked_particles: 0, tracks: [] })),
+      api.listTracks(targetJobId),
     ])
       .then(([pc, tr]) => {
+        if (cloudRequest.current !== request) return;
         setCloud(pc);
         setTracks(tr.tracks || []);
         if (tr.fps_hz) {
@@ -140,18 +145,28 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
           setFpsInput(String(Math.round(tr.fps_hz)));
         }
       })
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (cloudRequest.current !== request) return;
+        setCloud(null);
+        setTracks([]);
+        setLoadError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => { if (cloudRequest.current === request) setLoading(false); });
   };
 
   // Load 3D point cloud & existing tracks (auto-refreshes when particles are deleted/added/refined/undone)
   useEffect(() => {
+    setTrackingBusy(false);
+    setLoadError(null);
     if (!jobId) {
+      setLoading(false);
       setCloud(null);
       setTracks([]);
       setSelectedTrackId(null);
       return;
     }
     loadCloudAndTracks(jobId, validOnly);
+    return () => { cloudRequest.current += 1; };
   }, [jobId, validOnly, refreshTick]);
 
   // Compute natural data bounds
@@ -622,7 +637,10 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
 
   const handleComputeTracks = async () => {
     if (!jobId) return;
+    const request = ++cloudRequest.current;
     setTrackingBusy(true);
+    setLoading(false);
+    setLoadError(null);
     setSaveNotice(null);
     try {
       const res = await api.computeTracks(jobId, {
@@ -631,15 +649,18 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
         min_confidence: minConf,
         min_track_len: 2,
       });
+      if (cloudRequest.current !== request) return;
       setTracks(res.tracks);
       setShowTracks(true);
       setTracksPanelOpen(true);
       if (res.tracks.length > 0) setSelectedTrackId(res.tracks[0].track_id);
       // Reload point cloud so track_id is synced onto every sphere
       const pc = await api.pointCloud(jobId, { valid_only: validOnly, max_points: 120000 });
-      setCloud(pc);
+      if (cloudRequest.current === request) setCloud(pc);
+    } catch (err) {
+      if (cloudRequest.current === request) setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
-      setTrackingBusy(false);
+      if (cloudRequest.current === request) setTrackingBusy(false);
     }
   };
 
@@ -979,6 +1000,7 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
         </div>
       )}
 
+      {loadError && <div role="alert" className="px-3 py-2 text-sm text-red-700">点云或轨迹加载失败：{loadError}</div>}
       {saveNotice && (
         <div
           className="px-3 py-1 border-b text-[11px] font-mono-num flex items-center justify-between shrink-0"

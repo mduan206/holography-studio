@@ -29,6 +29,7 @@ if str(STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(STUDIO_ROOT))
 
 from backend.app import create_app
+from backend.config import SUPPORTED_PIPELINES
 from benchmarks.sw00_baseline.sw00_verify_regression import verify_csv
 
 MGCF4_DIR = Path(r"E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4")
@@ -49,6 +50,8 @@ def _wait_for_job(client: TestClient, job_id: str, timeout_s: float = 180.0) -> 
     raise TimeoutError(f"Job {job_id} did not finish within {timeout_s}s")
 
 
+@pytest.mark.skipif("holoresnet_v4_dual_pga" not in SUPPORTED_PIPELINES,
+                    reason="SW-00 parity needs the historical v4 Dual-PGA backend and weights")
 def test_phase2_full_acceptance(tmp_path: Path):
     data_dir = tmp_path / "studio_data"
     app = create_app(data_dir=data_dir, telemetry_interval_s=0.5)

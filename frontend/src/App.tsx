@@ -10,6 +10,9 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { BatchSuitePanel } from './components/BatchSuitePanel';
 
 export default function App() {
+  const [startupError, setStartupError] = useState<string | null>(
+    () => (window as Window & { __STUDIO_STARTUP_ERROR__?: string }).__STUDIO_STARTUP_ERROR__ ?? null,
+  );
   const [activeTab, setActiveTab] = useState<MainTab>('viewer');
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
@@ -29,26 +32,31 @@ export default function App() {
   const [particleRefreshTick, setParticleRefreshTick] = useState<number>(0);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const jobsRefreshTimer = useRef<number | undefined>(undefined);
   const selectedJobIdRef = useRef<string | null>(null);
   useEffect(() => {
     selectedJobIdRef.current = selectedJobId;
   }, [selectedJobId]);
 
   const loadJobsAndCaps = useCallback(async () => {
+    const socket = wsRef.current;
     try {
       const [caps, jobList] = await Promise.all([api.capabilities(), api.listJobs()]);
+      if (socket !== wsRef.current) return;
       setCapabilities(caps);
       setTelemetry(caps.telemetry);
       setJobs(jobList);
-      setSelectedJobId((cur) => cur || jobList[0]?.job_id || null);
+      setSelectedJobId((cur) => jobList.some((j) => j.job_id === cur) ? cur : jobList[0]?.job_id ?? null);
     } catch {
       // backend may still be starting up
     }
   }, []);
 
   const refreshJobs = useCallback(async () => {
+    const socket = wsRef.current;
     try {
       const list = await api.listJobs();
+      if (socket !== wsRef.current) return;
       setJobs(list);
     } catch {
       // ignore transient error
@@ -60,23 +68,23 @@ export default function App() {
       wsRef.current.close();
       wsRef.current = null;
     }
-    let closedByCleanup = false;
     const ws = new WebSocket(getWsUrl());
     wsRef.current = ws;
 
     ws.onopen = () => {
+      if (wsRef.current !== ws) return;
       setWsConnected(true);
       loadJobsAndCaps();
     };
     ws.onclose = () => {
+      if (wsRef.current !== ws) return;
       setWsConnected(false);
-      if (!closedByCleanup) {
-        window.setTimeout(() => {
-          if (wsRef.current === ws) connectWs();
-        }, 2000);
-      }
+      window.setTimeout(() => {
+        if (wsRef.current === ws) connectWs();
+      }, 2000);
     };
     ws.onmessage = (ev) => {
+      if (wsRef.current !== ws) return;
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'telemetry' && msg.data) {
@@ -88,7 +96,12 @@ export default function App() {
           msg.type === 'job_cancelled' ||
           msg.type === 'job_failed'
         ) {
-          refreshJobs();
+          if (jobsRefreshTimer.current === undefined) {
+            jobsRefreshTimer.current = window.setTimeout(() => {
+              jobsRefreshTimer.current = undefined;
+              if (wsRef.current === ws) refreshJobs();
+            }, 350);
+          }
           const curId = selectedJobIdRef.current;
           if (msg.type === 'job_completed' && curId && msg.job?.job_id === curId) {
             api
@@ -132,17 +145,19 @@ export default function App() {
       }
     };
 
-    return () => {
-      closedByCleanup = true;
-      ws.close();
-    };
-  }, [loadJobsAndCaps, refreshJobs, selectedJobId]);
+  }, [loadJobsAndCaps, refreshJobs]);
 
   // Initial connect & polling fallback
   useEffect(() => {
-    loadJobsAndCaps();
-    const cleanup = connectWs();
-    return cleanup;
+    if (!startupError) {
+      connectWs();
+      loadJobsAndCaps();
+    }
+    return () => {
+      const socket = wsRef.current;
+      wsRef.current = null;
+      socket?.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -269,11 +284,17 @@ export default function App() {
         telemetry={telemetry}
         onReleaseVram={handleReleaseVram}
         onReconnect={() => {
+          setStartupError(null);
+          setWsConnected(false);
+          setJobs([]);
+          setCompareJobIds([]);
+          setSelectedJobId(null);
           connectWs();
           loadJobsAndCaps();
         }}
         releasingVram={releasingVram}
       />
+      {startupError && <div role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{startupError}</div>}
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <JobSidebar

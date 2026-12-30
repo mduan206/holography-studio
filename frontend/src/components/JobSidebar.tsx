@@ -1113,7 +1113,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
 
                             {saveMenuJobId === job.job_id && (
                               <div
-                                className="absolute left-0 bottom-full mb-0.5 w-56 z-50 bg-white border shadow-lg py-0.5 text-[11px]"
+                                className="mt-1 w-56 max-w-full bg-white border py-0.5 text-[11px]"
                                 style={{ borderColor: 'var(--ml-line-strong)' }}
                               >
                                 <button

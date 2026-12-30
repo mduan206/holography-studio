@@ -39,6 +39,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   const [zMaxInput, setZMaxInput] = useState('');
   const [data, setData] = useState<BatchCompareResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const comparisonRequest = useRef(0);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -66,8 +68,11 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   };
 
   const fetchCompare = async () => {
+    const request = ++comparisonRequest.current;
+    setLoadError(null);
     if (effectiveIds.length === 0) {
       setData(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -82,14 +87,19 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         z_min_mm: parseOptNum(zMinInput),
         z_max_mm: parseOptNum(zMaxInput),
       });
-      setData(res);
+      if (comparisonRequest.current === request) setData(res);
+    } catch (err) {
+      if (comparisonRequest.current !== request) return;
+      setData(null);
+      setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (comparisonRequest.current === request) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchCompare();
+    return () => { comparisonRequest.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveIds.join(','), binCount, validOnly, minConfidence, dMinInput, dMaxInput, zMinInput, zMaxInput, refreshTick]);
 
@@ -284,6 +294,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         const res = await api.saveContentDialog({
           default_filename: `holoresnet_${plotMode}_300dpi.png`,
           file_ext: 'png',
+          png_dpi: 300,
           content_base64: b64,
           initial_dir: getLastSaveDir(),
           title: '保存 300DPI 高清统计图 (.png)',
@@ -522,6 +533,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         </div>
       </div>
 
+      {loadError && <div role="alert" className="px-3 py-2 text-sm text-red-700">统计加载失败：{loadError}</div>}
       {saveNotice && (
         <div
           className="px-3 py-1 border-b text-[11px] font-mono-num flex items-center justify-between gap-2 shrink-0"

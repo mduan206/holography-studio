@@ -101,11 +101,13 @@ def _export_summary_csv(suite: dict[str, Any], out_csv: Path) -> None:
         "d10_um", "d50_um", "d90_um", "mean_diameter_um", "smd_d32_um",
         "elapsed_seconds", "fps", "disk_mb",
     ]
-    with out_csv.open("w", encoding="utf-8-sig", newline="") as f:
+    temporary = out_csv.with_name(out_csv.name + ".tmp")
+    with temporary.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for j in suite.get("jobs") or []:
             w.writerow(j)
+    temporary.replace(out_csv)
     print(f"\n[OK] 套件汇总表已写入: {out_csv}")
 
 
@@ -145,6 +147,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-skip-existing", action="store_true", help="即使已有同名完成任务也重新计算")
     p.add_argument("--api-url", default="http://127.0.0.1:8765", help="运行中的 Studio 后端地址")
     p.add_argument("--headless", action="store_true", help="强制本地进程内直接运行（不连接 8765 服务）")
+    p.add_argument("--expected-data-dir", type=Path, help="要求已运行服务使用指定数据目录，校验失败时退出")
+    p.add_argument("--expected-segments", type=int, help="提交前校验识别出的片段数")
+    p.add_argument("--expected-frames", type=int, help="提交前校验每个模型的总输入帧数")
     p.add_argument("--wait", action="store_true", help="等待全部任务完成并实时打印进度")
     p.add_argument("--summary-csv", default=None, help="完成后导出汇总 CSV 路径")
     p.add_argument("--dry-run", action="store_true", help="仅扫描识别片段并估算存储，不执行 GPU 推理")
@@ -154,6 +159,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     use_http = (not args.headless) and _server_alive(args.api_url)
+    if args.expected_data_dir is not None:
+        if not use_http:
+            raise SystemExit("指定的数据目录要求连接已运行的 Studio 服务。")
+        health = _http_json(args.api_url, "GET", "/api/health")
+        if health.get("service") != "holoresnet-studio" or Path(health["data_dir"]).resolve() != args.expected_data_dir.resolve():
+            raise SystemExit("当前 Studio 服务或数据目录与预期不符。")
 
     disc_req = {
         "root_dir": args.root,
@@ -185,6 +196,13 @@ def main() -> int:
     if args.conditions:
         wanted = {c.casefold() for c in args.conditions}
         disc["segments"] = [s for s in disc["segments"] if s["condition"].casefold() in wanted]
+
+    segment_count = len(disc["segments"])
+    frame_count = sum(s["frame_count"] for s in disc["segments"])
+    if args.expected_segments is not None and args.expected_segments != segment_count:
+        raise SystemExit(f"片段数不符：{segment_count}，预期 {args.expected_segments}")
+    if args.expected_frames is not None and args.expected_frames != frame_count:
+        raise SystemExit(f"帧数不符：{frame_count}，预期 {args.expected_frames}")
 
     _print_discovery_table(disc, args.models, args.storage)
     if args.dry_run:
@@ -229,7 +247,7 @@ def main() -> int:
     }
 
     if use_http:
-        suite = _http_json(args.api_url, "POST", "/api/batch-suite/submit", submit_payload, timeout=120.0)
+        suite = _http_json(args.api_url, "POST", "/api/batch-suite/submit", submit_payload, timeout=300.0)
         suite_id = suite["suite_id"]
         print(
             f"\n[Submitted] suite_id={suite_id} | name={suite['name']} | "
@@ -253,8 +271,11 @@ def main() -> int:
                 print()
                 if args.summary_csv:
                     _export_summary_csv(st, Path(args.summary_csv))
-                return 0 if sc["failed"] == 0 else 2
-            time.sleep(2.0)
+                return 0 if (
+                    sc["completed"] == segment_count * len(args.models)
+                    and st["completed_frames"] == frame_count * len(args.models)
+                ) else 2
+            time.sleep(5.0)
 
     # Headless in-process execution directly against Studio's DuckDB & FastAPI routes
     from fastapi.testclient import TestClient
@@ -283,7 +304,10 @@ def main() -> int:
                 print()
                 out_csv = Path(args.summary_csv) if args.summary_csv else Path(app.state.data_dir) / f"{suite_id}_summary.csv"
                 _export_summary_csv(st, out_csv)
-                return 0 if sc["failed"] == 0 else 2
+                return 0 if (
+                    sc["completed"] == segment_count * len(args.models)
+                    and st["completed_frames"] == frame_count * len(args.models)
+                ) else 2
             time.sleep(1.5)
 
 

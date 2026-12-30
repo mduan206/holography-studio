@@ -311,6 +311,7 @@ class SaveContentDialogRequest(BaseModel):
     content_base64: str
     initial_dir: str | None = None
     title: str | None = None
+    png_dpi: int | None = Field(default=None, ge=1, le=1200)
 
 
 class SaveDialogResponse(BaseModel):
@@ -374,9 +375,9 @@ class TrackListResponse(BaseModel):
 
 class ParticleReviewRequest(BaseModel):
     review_status: Literal["unreviewed", "confirmed", "flagged", "deleted"]
-    apply_refined_z_mm: float | None = None
-    apply_refined_diameter_um: float | None = None
-    apply_refined_circularity: float | None = None
+    apply_refined_z_mm: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    apply_refined_diameter_um: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    apply_refined_circularity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
 
 
 class ParticleUndoRequest(BaseModel):
@@ -406,6 +407,11 @@ class BatchSuiteSegmentInput(BaseModel):
     lens_calibration: str | None = None
     images: list[str] = Field(min_length=1)
 
+    @field_validator("optics")
+    @classmethod
+    def _check_optics(cls, value: str) -> str:
+        return JobCreateRequest._check_optics(value)
+
 
 class BatchSuiteSubmitRequest(BaseModel):
     name: str | None = Field(default=None, description="批量套件名称")
@@ -429,6 +435,18 @@ class BatchSuiteSubmitRequest(BaseModel):
     skip_existing: bool = Field(default=True, description="若已有同名且同模型的已完成任务则跳过复用")
     gpu_device: int = Field(default=0, ge=0)
     tags: list[str] = Field(default_factory=list)
+
+    @field_validator("pipelines")
+    @classmethod
+    def _check_pipelines(cls, values: list[str]) -> list[str]:
+        return list(dict.fromkeys(JobCreateRequest._check_pipeline(v) for v in values))
+
+    @field_validator("segments")
+    @classmethod
+    def _check_segments(cls, values: list[BatchSuiteSegmentInput]) -> list[BatchSuiteSegmentInput]:
+        if len({segment.segment_id for segment in values}) != len(values):
+            raise ValueError("片段 ID 不能重复")
+        return values
 
 
 class ParticleRecheckRequest(BaseModel):

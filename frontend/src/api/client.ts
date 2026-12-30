@@ -17,15 +17,19 @@ import type {
 function resolveDefaultBase(): string {
   // In Tauri desktop shell (tauri:// or http://tauri.localhost), connect directly to local FastAPI
   if (typeof window !== 'undefined') {
+    const desktop = window as Window & { __STUDIO_API_PORT__?: number };
+    const proto = window.location.protocol;
+    const inDesktop = proto === 'tauri:' || window.location.hostname === 'tauri.localhost';
+    const desktopPort = desktop.__STUDIO_API_PORT__ ?? Number(new URLSearchParams(window.location.search).get('studio_port'));
+    if (inDesktop && Number.isInteger(desktopPort) && desktopPort > 0 && desktopPort <= 65535 && desktopPort !== 8765) {
+      return `http://127.0.0.1:${desktopPort}`;
+    }
     const stored = window.localStorage.getItem('holoresnet_api_base');
     if (stored) return stored.replace(/\/+$/, '');
-    const proto = window.location.protocol;
-    if (proto === 'tauri:' || window.location.hostname === 'tauri.localhost') {
+    if (inDesktop) {
       return 'http://127.0.0.1:8765';
     }
-    if (window.location.port === '5173') {
-      return ''; // Vite dev proxy
-    }
+    return ''; // Same origin, including Vite development proxy.
   }
   return 'http://127.0.0.1:8765';
 }
@@ -117,13 +121,22 @@ export const api = {
     content_base64: string;
     initial_dir?: string | null;
     title?: string | null;
+    png_dpi?: number;
   }) =>
     reqJson<import('./types').SaveDialogResponse>('/api/files/save-content-dialog', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  listJobs: () => reqJson<JobSummary[]>('/api/jobs?limit=200'),
+  listJobs: async () => {
+    const pageSize = 500;
+    const jobs = new Map<string, JobSummary>();
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await reqJson<JobSummary[]>(`/api/jobs?limit=${pageSize}&offset=${offset}`);
+      for (const job of page) jobs.set(job.job_id, job);
+      if (page.length < pageSize) return [...jobs.values()];
+    }
+  },
   getJob: (jobId: string) => reqJson<JobDetail>(`/api/jobs/${encodeURIComponent(jobId)}`),
   createJob: (body: JobCreateRequest) => reqJson<JobDetail>('/api/jobs', { method: 'POST', body: JSON.stringify(body) }),
   pauseJob: (jobId: string) => reqJson<JobSummary>(`/api/jobs/${encodeURIComponent(jobId)}/pause`, { method: 'POST' }),

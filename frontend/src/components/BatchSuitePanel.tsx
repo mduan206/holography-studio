@@ -134,17 +134,22 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
 
   // Refresh suite progress smoothly when jobs update while on monitor tab
   const jobsSig = useMemo(
-    () => jobs.map((j) => `${j.job_id}:${j.status}:${j.completed_frames}`).slice(0, 60).join('|'),
+    () => jobs.map((j) => `${j.job_id}:${j.status}:${j.completed_frames}`).join('|'),
     [jobs]
   );
   useEffect(() => {
     if (subTab === 'monitor' && activeSuiteId) {
-      api
+      let cancelled = false;
+      const timer = window.setTimeout(() => api
         .getBatchSuite(activeSuiteId)
         .then((detail) => {
-          setSuites((prev) => prev.map((s) => (s.suite_id === detail.suite_id ? detail : s)));
+          if (!cancelled) setSuites((prev) => prev.map((s) => (s.suite_id === detail.suite_id ? detail : s)));
         })
-        .catch(() => {});
+        .catch(() => {}), 400);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
     }
   }, [jobsSig, subTab, activeSuiteId]);
 
@@ -952,7 +957,7 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
           {segmentJobGroups.length > 0 && (
             <div className="border bg-white px-3 py-1.5 flex flex-wrap items-center gap-1.5 text-[11px] shrink-0" style={{ borderColor: 'var(--ml-line-strong)' }}>
               <span className="font-semibold text-[#7E2F8E]">同片段一键多模型对比:</span>
-              {segmentJobGroups.slice(0, 14).map(([segLabel, ids]) => (
+              {segmentJobGroups.map(([segLabel, ids]) => (
                 <button
                   key={segLabel}
                   onClick={() => onCompareJobs(ids)}

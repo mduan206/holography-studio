@@ -247,21 +247,7 @@ def test_gpu_mini_suite_storage_and_interactive_consistency() -> None:
         assert job_after_add["particle_count"] == job_before["particle_count"] + 1
         print("[Manual ROI Add -> Sync(frames/jobs/analytics/parquet)] PASS")
 
-        # 6. Post-hoc Compact Suite to `compact` mode -> verify further disk reduction & endpoints still work!
-        r_cmpct = client.post(f"/api/batch-suite/{suite_id}/compact", json={"storage_profile": "compact"})
-        assert r_cmpct.status_code == 200, r_cmpct.text
-        after_mb = r_cmpct.json()["suite"]["disk_used_mb"]
-        freed_mb = r_cmpct.json()["freed_mb"]
-        print(f"[Suite Compact -> compact] after={after_mb:.2f} MB ({after_mb/total_f:.2f} MB/frame), freed={freed_mb:.2f} MB")
-        assert after_mb / total_f < 0.8
-        # Even after compact, /export/csv dynamically regenerates from DuckDB and returns 200!
-        r_csv = client.get(f"/api/jobs/{jid}/export/csv")
-        assert r_csv.status_code == 200 and len(r_csv.content) > 500
-        # Keyframe 1 still has diagnostics & all_focus_clean
-        assert client.get(f"/api/jobs/{jid}/frames/1/image?kind=all_focus_clean").status_code == 200
-        assert client.get(f"/api/jobs/{jid}/frames/1/diagnostics/k_eff?fmt=raw_u8").status_code == 200
-
-        # 7. Skip-existing idempotency check
+        # 6. Identical configuration can be reused before lossy post-hoc compaction.
         sub2 = client.post(
             "/api/batch-suite/submit",
             json={
@@ -277,6 +263,24 @@ def test_gpu_mini_suite_storage_and_interactive_consistency() -> None:
         assert sub2.status_code == 201
         assert sub2.json()["reused_jobs"] == 4
         print("[Skip-Existing Idempotency] PASS (reused 4/4)")
+
+        # 7. Post-hoc Compact Suite to `compact` mode -> verify further disk reduction & endpoints still work!
+        r_cmpct = client.post(f"/api/batch-suite/{suite_id}/compact", json={"storage_profile": "compact"})
+        assert r_cmpct.status_code == 200, r_cmpct.text
+        after_mb = r_cmpct.json()["suite"]["disk_used_mb"]
+        freed_mb = r_cmpct.json()["freed_mb"]
+        print(f"[Suite Compact -> compact] after={after_mb:.2f} MB ({after_mb/total_f:.2f} MB/frame), freed={freed_mb:.2f} MB")
+        assert after_mb / total_f < 0.8
+        # Even after compact, /export/csv dynamically regenerates from DuckDB and returns 200!
+        r_csv = client.get(f"/api/jobs/{jid}/export/csv")
+        assert r_csv.status_code == 200 and len(r_csv.content) > 500
+        # Keyframe 1 still has diagnostics & all_focus_clean
+        assert client.get(f"/api/jobs/{jid}/frames/1/image?kind=all_focus_clean").status_code == 200
+        assert client.get(f"/api/jobs/{jid}/frames/1/diagnostics/k_eff?fmt=raw_u8").status_code == 200
+
+        frames_after_compaction = client.get(f"/api/jobs/{jid}/frames").json()
+        assert not frames_after_compaction[1]["has_diagnostics"]
+        assert frames_after_compaction[1]["available_diagnostics"] == []
 
 
 if __name__ == "__main__":

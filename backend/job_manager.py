@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-import csv
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -18,6 +17,7 @@ import psutil
 import torch
 
 from backend.inference_engine import WARM_REGISTRY, execute_studio_job
+from backend.batch_suite import compact_job_dir
 from backend.schemas import JobCreateRequest
 from backend.storage import StudioStorage, utc_now_iso
 
@@ -113,10 +113,10 @@ class SingleGPUJobManager:
                 ctrl.cancel_event.set()
         self._wake.set()
         if self._worker_thread is not None and self._worker_thread.is_alive():
-            self._worker_thread.join(timeout=5.0)
+            self._worker_thread.join()
 
     # -------------------------------------------------------- Public Control --
-    def submit_job(self, req: JobCreateRequest) -> dict[str, Any]:
+    def validate_job(self, req: JobCreateRequest) -> JobCreateRequest:
         # Validate input paths exist upfront before queueing
         missing = [p for p in req.images if not Path(p).is_file()]
         if missing:
@@ -130,7 +130,7 @@ class SingleGPUJobManager:
         # calibration is caught immediately (HTTP 400) instead of creating a dead failed job.
         try:
             from calibration_profile import resolve_hybrid_optics
-            resolve_hybrid_optics(
+            optics = resolve_hybrid_optics(
                 req.optics,
                 req.optical_magnification,
                 req.lens_calibration,
@@ -139,16 +139,21 @@ class SingleGPUJobManager:
         except ValueError as exc:
             cal_info = f"（optics={req.optics}, lens_calibration={req.lens_calibration or 'auto'}）"
             raise ValueError(f"{exc}{cal_info}") from exc
+        if optics.profile_path is not None:
+            return req.model_copy(update={"lens_calibration": str(optics.profile_path)})
+        return req
 
+    def _register_job(self, req: JobCreateRequest, fingerprint: str | None = None) -> dict[str, Any]:
         job_id = f"job_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
         first_stem = Path(req.images[0]).stem
         default_name = f"{req.optics}_{req.physical_focus.mode}_{first_stem}_{len(req.images)}f"
         name = (req.name or default_name).strip() or default_name
         output_dir = self.runs_dir / job_id
-        output_dir.mkdir(parents=True, exist_ok=True)
 
         req_dict = req.model_dump()
-        job = self.storage.create_job(
+        if fingerprint is not None:
+            req_dict["input_fingerprint"] = fingerprint
+        return self.storage.create_job(
             job_id=job_id,
             name=name,
             pipeline=req.pipeline,
@@ -159,12 +164,39 @@ class SingleGPUJobManager:
             config=req_dict,
             tags=req.tags,
         )
-        with self._lock:
+
+    def _enqueue_registered(self, jobs: list[dict[str, Any]]) -> None:
+        for job in jobs:
+            job_id = job["job_id"]
             self._controls[job_id] = _JobControl()
             self._queue.append(job_id)
-        self._wake.set()
-        self.hub.broadcast_sync({"type": "job_queued", "job": job})
+            self.hub.broadcast_sync({"type": "job_queued", "job": job})
+        if jobs:
+            self._wake.set()
+
+    def submit_job(self, req: JobCreateRequest) -> dict[str, Any]:
+        req = self.validate_job(req)
+        with self._lock:
+            job = self._register_job(req)
+            self._enqueue_registered([job])
         return job
+
+    def submit_suite(self, requests: list[tuple[JobCreateRequest, str]], *, reuse: bool, **suite_fields: Any):
+        created = []
+        job_ids = []
+        with self._lock:
+            with self.storage.transaction():
+                matches = self.storage.reusable_jobs({fingerprint for _, fingerprint in requests}) if reuse else {}
+                for req, fingerprint in requests:
+                    job_id = matches.get(fingerprint)
+                    if job_id is None:
+                        job = self._register_job(req, fingerprint)
+                        created.append(job)
+                        job_id = job["job_id"]
+                    job_ids.append(job_id)
+                suite = self.storage.create_suite(job_ids=job_ids, **suite_fields)
+            self._enqueue_registered(created)
+        return suite, len(job_ids) - len(created)
 
     def pause_job(self, job_id: str) -> dict[str, Any]:
         job = self.storage.get_job(job_id, include_detail=False)
@@ -310,6 +342,8 @@ class SingleGPUJobManager:
 
             try:
                 self._run_single_job(next_job_id)
+            except Exception:
+                traceback.print_exc()
             finally:
                 with self._lock:
                     if self._active_job_id == next_job_id:
@@ -325,8 +359,7 @@ class SingleGPUJobManager:
 
         req_dict = job["config"]
         output_dir = Path(job["output_dir"])
-        worker_mod = WARM_REGISTRY.ensure_initialized()
-        StopRequested = worker_mod.StopRequested
+        stop_requested = ()
 
         self.storage.update_job(
             job_id,
@@ -339,20 +372,19 @@ class SingleGPUJobManager:
 
         def _check_control() -> None:
             if self._shutdown.is_set() or ctrl.cancel_event.is_set():
-                raise StopRequested
+                raise worker_mod.StopRequested
             if ctrl.pause_event.is_set():
                 self.storage.update_job(job_id, status="paused", current_message="已暂停（等待恢复）")
                 self.hub.broadcast_sync({"type": "job_status", "job": self.storage.get_job(job_id, include_detail=False)})
                 while ctrl.pause_event.is_set():
                     if self._shutdown.is_set() or ctrl.cancel_event.is_set():
-                        raise StopRequested
+                        raise worker_mod.StopRequested
                     time.sleep(0.1)
                 self.storage.update_job(job_id, status="running", current_message="已恢复执行")
                 self.hub.broadcast_sync({"type": "job_status", "job": self.storage.get_job(job_id, include_detail=False)})
 
         def _on_frame_saved(frame_meta: dict[str, Any], rows: list[dict[str, Any]]) -> None:
-            self.storage.upsert_frame(frame_meta)
-            self.storage.upsert_frame_particles(job_id, int(frame_meta["frame_index"]), rows)
+            frame_meta = self.storage.record_inference_frame(frame_meta, rows)
             self.hub.broadcast_sync(
                 {
                     "type": "frame_completed",
@@ -389,68 +421,51 @@ class SingleGPUJobManager:
             )
 
         try:
+            worker_mod = WARM_REGISTRY.ensure_initialized()
+            stop_requested = (worker_mod.StopRequested,)
             summary = execute_studio_job(
                 job_id=job_id,
                 req_dict=req_dict,
                 output_dir=output_dir,
                 on_progress=_on_progress,
                 on_frame_saved=_on_frame_saved,
+                has_checkpoint=lambda frame_index: self.storage.has_frame_checkpoint(job_id, frame_index),
                 check_control=_check_control,
             )
 
-            # Build canonical Parquet from the final `particle_measurements.csv` so Parquet & DuckDB match CSV 100%
-            csv_path = output_dir / "particle_measurements.csv"
-            all_rows: list[dict[str, Any]] = []
-            if csv_path.is_file():
-                with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
-                    all_rows = list(csv.DictReader(f))
-            parquet_path = output_dir / "particles.parquet"
-            agg = self.storage.replace_job_particles(job_id, all_rows, parquet_path=parquet_path)
+            with self.storage.transaction():
+                agg = self.storage.sync_job_disk_artifacts(job_id, finalize=True)
+                summary.update(agg)
 
-            storage_profile = str(req_dict.get("storage_profile", "full") or "full")
-            if storage_profile != "full":
-                from backend.batch_suite import compact_job_dir
-                summary["storage_stats"] = compact_job_dir(output_dir, storage_profile)
-                # Refresh frame flags (has_diagnostics may have changed on non-keyframes in compact mode)
-                for fr in self.storage.list_frames(job_id):
-                    fdir = Path(fr["frame_dir"])
-                    if fdir.is_dir():
-                        diag_p = fdir / "diagnostics.npz"
-                        fr["has_diagnostics"] = diag_p.is_file()
-                        if not diag_p.is_file():
-                            fr["available_diagnostics"] = []
-                        fr["has_all_focus_clean"] = (
-                            (fdir / "ALL_FOCUS_clean.png").is_file()
-                            or (fdir / "ALL_FOCUS_clean.jpg").is_file()
-                            or (fdir / "ALL_FOCUS_clean.webp").is_file()
-                        )
-                        self.storage.upsert_frame(fr)
+                storage_profile = str(req_dict.get("storage_profile", "full") or "full")
+                if storage_profile != "full":
+                    summary["storage_stats"] = self._compact_outputs(job_id, output_dir, storage_profile, completed=True)
 
-            elapsed = time.perf_counter() - ctrl.started_monotonic
-            total_f = len(req_dict["images"])
-            self.storage.update_job(
-                job_id,
-                status="completed",
-                completed_frames=total_f,
-                progress_percent=100.0,
-                current_message=f"已完成 {total_f} 帧 · {agg['particle_count']} 粒（定径 {agg['sized_particle_count']} 粒）",
-                particle_count=agg["particle_count"],
-                sized_particle_count=agg["sized_particle_count"],
-                d10_um=agg["d10_um"],
-                d50_um=agg["d50_um"],
-                d90_um=agg["d90_um"],
-                smd_d32_um=agg["smd_d32_um"],
-                mean_diameter_um=agg["mean_diameter_um"],
-                optical_magnification=summary.get("optical_magnification"),
-                effective_pixel_size_um=summary.get("effective_pixel_size_um"),
-                elapsed_seconds=round(elapsed, 3),
-                fps=round(total_f / max(elapsed, 1e-6), 3),
-                eta_seconds=0.0,
-                finished_at=utc_now_iso(),
-                summary=summary,
-            )
+                elapsed = time.perf_counter() - ctrl.started_monotonic
+                total_f = len(req_dict["images"])
+                self.storage.update_job(
+                    job_id,
+                    status="completed",
+                    completed_frames=total_f,
+                    progress_percent=100.0,
+                    current_message=f"已完成 {total_f} 帧 · {agg['particle_count']} 粒（定径 {agg['sized_particle_count']} 粒）",
+                    particle_count=agg["particle_count"],
+                    sized_particle_count=agg["sized_particle_count"],
+                    d10_um=agg["d10_um"],
+                    d50_um=agg["d50_um"],
+                    d90_um=agg["d90_um"],
+                    smd_d32_um=agg["smd_d32_um"],
+                    mean_diameter_um=agg["mean_diameter_um"],
+                    optical_magnification=summary.get("optical_magnification"),
+                    effective_pixel_size_um=summary.get("effective_pixel_size_um"),
+                    elapsed_seconds=round(elapsed, 3),
+                    fps=round(total_f / max(elapsed, 1e-6), 3),
+                    eta_seconds=0.0,
+                    finished_at=utc_now_iso(),
+                    summary=summary,
+                )
             self.hub.broadcast_sync({"type": "job_completed", "job": self.storage.get_job(job_id, include_detail=False)})
-        except StopRequested:
+        except stop_requested:
             agg = self.storage.compute_job_aggregate(job_id)
             elapsed = time.perf_counter() - ctrl.started_monotonic
             self.storage.update_job(
@@ -483,3 +498,25 @@ class SingleGPUJobManager:
         finally:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+
+    def compact_job(self, job_id: str, profile: str) -> dict[str, Any]:
+        with self._lock, self.storage.transaction():
+            job = self.storage.get_job(job_id, include_detail=False)
+            if job is None:
+                raise KeyError(job_id)
+            if job["status"] not in ("completed", "cancelled"):
+                raise ValueError("仅支持对已完成或已取消的任务执行存储压缩。")
+            return self._compact_outputs(job_id, Path(job["output_dir"]), profile, completed=job["status"] == "completed")
+
+    def _compact_outputs(self, job_id: str, output_dir: Path, profile: str, *, completed: bool) -> dict[str, Any]:
+        stats = compact_job_dir(output_dir, profile, keep_frame_csv=not completed)
+        for frame in self.storage.list_frames(job_id):
+            folder = Path(frame["frame_dir"])
+            frame["has_diagnostics"] = (folder / "diagnostics.npz").is_file()
+            if not frame["has_diagnostics"]:
+                frame["available_diagnostics"] = []
+            frame["has_all_focus_clean"] = any((folder / f"ALL_FOCUS_clean.{ext}").is_file()
+                                               for ext in ("png", "jpg", "webp"))
+            frame["has_all_focus"] = frame["has_all_focus_clean"] or (folder / "ALL_FOCUS.png").is_file()
+            self.storage.upsert_frame(frame)
+        return stats

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +15,7 @@ import cv2
 from PIL import Image
 
 from backend.config import DATA_DIR, IMAGE_EXTENSIONS, SUPPORTED_OPTICS
+from backend.schemas import JobCreateRequest
 
 # Average measured disk footprints per frame (1280x1024 / 1024x1024)
 STORAGE_ESTIMATE_MB_PER_FRAME: dict[str, float] = {
@@ -20,6 +23,30 @@ STORAGE_ESTIMATE_MB_PER_FRAME: dict[str, float] = {
     "balanced": 1.10,
     "compact": 0.22,
 }
+
+
+def job_input_fingerprint(req: JobCreateRequest, file_digests: dict[Path, str]) -> str:
+    from hybrid_release import ASSETS
+
+    def identify(name: str) -> tuple[str, str]:
+        path = Path(name).resolve(strict=True)
+        if path not in file_digests:
+            with path.open("rb") as source:
+                file_digests[path] = hashlib.file_digest(source, "sha256").hexdigest()
+        return str(path), file_digests[path]
+
+    config = req.model_dump(exclude={"name", "notes", "tags"})
+    for key in ("images", "temporal_context"):
+        config[key] = [identify(path) for path in config[key]]
+    for key in ("lens_calibration", "mask_reference", "substrate_mask_file", "substrate_reference_file"):
+        if config[key]:
+            config[key] = identify(config[key])
+    asset = ASSETS.get(req.pipeline)
+    if asset is None:
+        raise ValueError(f"当前推理运行时未打包模型 {req.pipeline}，无法核对复用指纹")
+    config["weights"] = identify(str(asset[0]))
+    config["fingerprint_version"] = 1
+    return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 STORAGE_PROFILE_INFO: dict[str, dict[str, Any]] = {
     "full": {
@@ -309,6 +336,9 @@ def apply_storage_profile_to_frame(
     """Apply `full` / `balanced` / `compact` pruning to a single frame directory. Returns bytes freed."""
     if profile == "full" or not frame_dir.is_dir():
         return 0
+    marker = frame_dir / ".compacted"
+    if profile == "balanced" and marker.is_file() and marker.read_text(encoding="utf-8").strip() == "compact":
+        return 0
 
     before = measure_dir_bytes(frame_dir)
     jpeg_q = 90 if profile == "balanced" else 84
@@ -319,7 +349,8 @@ def apply_storage_profile_to_frame(
     clean_jpg = frame_dir / "ALL_FOCUS_clean.jpg"
     src_for_jpg = clean_png if clean_png.is_file() else (af_png if af_png.is_file() else None)
     if src_for_jpg is not None and not clean_jpg.is_file():
-        _convert_png_to_jpeg(src_for_jpg, clean_jpg, quality=jpeg_q)
+        if not _convert_png_to_jpeg(src_for_jpg, clean_jpg, quality=jpeg_q):
+            return 0
 
     # 2. Remove large redundant PNG artifacts never displayed by Studio WebGL2 viewer
     redundant = [
@@ -356,7 +387,7 @@ def apply_storage_profile_to_frame(
 
     # Marker file so checkpoint resume recognizes compacted completed frames
     try:
-        (frame_dir / ".compacted").write_text(profile, encoding="utf-8")
+        marker.write_text(profile, encoding="utf-8")
     except OSError:
         pass
 
@@ -364,7 +395,7 @@ def apply_storage_profile_to_frame(
     return max(0, before - after)
 
 
-def compact_job_dir(output_dir: Path, profile: str = "balanced") -> dict[str, Any]:
+def compact_job_dir(output_dir: Path, profile: str = "balanced", *, keep_frame_csv: bool = False) -> dict[str, Any]:
     """Post-hoc compact an existing completed job directory. Returns exact before/after/freed MB."""
     if profile not in ("full", "balanced", "compact"):
         raise ValueError(f"Unsupported storage_profile: {profile}")
@@ -383,10 +414,10 @@ def compact_job_dir(output_dir: Path, profile: str = "balanced") -> dict[str, An
                     fdir,
                     profile,
                     is_keyframe=(idx in key_indices),
-                    remove_frame_csv=True,
+                    remove_frame_csv=not keep_frame_csv,
                 )
         # In compact mode, Parquet + DuckDB is authoritative; drop redundant flat root CSV (export regenerates on demand)
-        if profile == "compact":
+        if profile == "compact" and not keep_frame_csv:
             root_csv = output_dir / "particle_measurements.csv"
             if root_csv.is_file() and (output_dir / "particles.parquet").is_file():
                 try:

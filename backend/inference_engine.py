@@ -649,6 +649,7 @@ def execute_studio_job(
     output_dir: Path,
     on_progress: Callable[[float, str, int, int], None],
     on_frame_saved: Callable[[dict[str, Any], list[dict[str, Any]]], None],
+    has_checkpoint: Callable[[int], bool],
     check_control: Callable[[], None],
 ) -> dict[str, Any]:
     """Run (or resume) a Studio batch job with warm models, C++/CUDA acceleration & diagnostics."""
@@ -668,12 +669,20 @@ def execute_studio_job(
     key_frame_indices = {1, max(1, (total_frames + 1) // 2), max(1, total_frames)}
     from backend.batch_suite import apply_storage_profile_to_frame
 
-    completed_map = detect_completed_frames(output_dir, all_images)
+    completed_map = {
+        fidx: path for fidx, path in detect_completed_frames(output_dir, all_images).items()
+        if has_checkpoint(fidx) or (path / "focused_particle_measurements.csv").is_file()
+    }
+    for fidx, path in completed_map.items():
+        if not has_checkpoint(fidx):
+            fmeta, frows = _parse_frame_dir_record(job_id, fidx, path)
+            on_frame_saved(fmeta, frows)
     pending_indices = [i for i in range(1, total_frames + 1) if i not in completed_map]
 
     # Case A: All frames already completed (e.g., interrupted right before final summary)
     if not pending_indices:
-        return _consolidate_resumed_outputs(job_id, req_dict, output_dir, all_images, on_frame_saved)
+        summary_path = output_dir / "hybrid_summary.json"
+        return json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
 
     # Case B: Fresh run (0 completed frames) — invoke `run_hybrid` directly into `output_dir`
     if not completed_map:
@@ -728,11 +737,6 @@ def execute_studio_job(
     t_start = time.perf_counter()
 
     try:
-        # Ensure already-completed frames are indexed in DuckDB
-        for fidx in sorted(completed_map):
-            fmeta, frows = _parse_frame_dir_record(job_id, fidx, completed_map[fidx])
-            on_frame_saved(fmeta, frows)
-
         pending_images = [all_images[i - 1] for i in pending_indices]
         payload = build_worker_job_payload(req_dict, images_override=pending_images)
         stage_frames_root = stage_dir / "frames"
@@ -788,13 +792,10 @@ def execute_studio_job(
         if not (output_dir / "run_manifest.json").is_file() and (stage_dir / "run_manifest.json").is_file():
             shutil.copy2(stage_dir / "run_manifest.json", output_dir / "run_manifest.json")
 
-        merged = _consolidate_resumed_outputs(
-            job_id, req_dict, output_dir, all_images, on_frame_saved=None, base_hybrid_summary=stage_summary
-        )
-        merged["resumed"] = True
-        merged["resumed_frames"] = len(pending_indices)
-        merged["studio_wall_seconds"] = time.perf_counter() - t_start
-        return merged
+        stage_summary["resumed"] = True
+        stage_summary["resumed_frames"] = len(pending_indices)
+        stage_summary["studio_wall_seconds"] = time.perf_counter() - t_start
+        return stage_summary
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
@@ -813,77 +814,3 @@ def _rewrite_frame_index(frame_dir: Path, global_idx: int) -> None:
         data = json.loads(sum_path.read_text(encoding="utf-8"))
         data["frame_index"] = int(global_idx)
         sum_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def _consolidate_resumed_outputs(
-    job_id: str,
-    req_dict: dict[str, Any],
-    output_dir: Path,
-    all_images: list[str],
-    on_frame_saved: Callable[[dict[str, Any], list[dict[str, Any]]], None] | None,
-    base_hybrid_summary: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Rebuild legacy `particle_measurements.csv`, `batch_summary.json`, `hybrid_summary.json` after resume."""
-    frames_root = output_dir / "frames"
-    all_rows: list[dict[str, Any]] = []
-    fieldnames: list[str] = []
-    per_frame: list[dict[str, Any]] = []
-
-    for fidx, img in enumerate(all_images, 1):
-        stem = Path(img).stem
-        fdir = frames_root / f"{fidx:05d}_{stem}"
-        fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
-        if on_frame_saved is not None:
-            on_frame_saved(fmeta, frows)
-        csv_path = fdir / "focused_particle_measurements.csv"
-        if csv_path.is_file():
-            fds, rows = _read_csv_rows(csv_path)
-            if not fieldnames and fds:
-                fieldnames = fds
-            all_rows.extend(rows)
-        sum_path = fdir / "summary.json"
-        if sum_path.is_file():
-            s = json.loads(sum_path.read_text(encoding="utf-8"))
-            per_frame.append({"output": str(fdir), **s})
-
-    if fieldnames:
-        _write_csv_rows(output_dir / "particle_measurements.csv", fieldnames, all_rows)
-
-    diams = [
-        float(r["apparent_equivalent_diameter_um"])
-        for r in all_rows
-        if str(r.get("measurement_valid", "")).lower() in ("true", "1")
-        and r.get("apparent_equivalent_diameter_um") not in (None, "")
-    ]
-    zs = [float(r["reconstruction_z_mm"]) for r in all_rows if r.get("reconstruction_z_mm") not in (None, "")]
-    q = np.quantile(diams, (0.1, 0.5, 0.9)).tolist() if diams else [None, None, None]
-
-    batch_summary = {
-        "frames": len(per_frame),
-        "per_frame": per_frame,
-        "particle_count": len(all_rows),
-        "sized_particle_count": len(diams),
-        "refined_particle_count": sum(str(r.get("refinement_applied", "")).lower() in ("true", "1") for r in all_rows),
-        "d10_um": q[0],
-        "d50_um": q[1],
-        "d90_um": q[2],
-        "mean_diameter_um": float(np.mean(diams)) if diams else None,
-        "min_z_mm": min(zs, default=None),
-        "max_z_mm": max(zs, default=None),
-    }
-    (output_dir / "batch_summary.json").write_text(json.dumps(batch_summary, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    hybrid_summary = dict(base_hybrid_summary or {})
-    hybrid_summary.update(
-        {
-            "method": "depth_reconstruction_hybrid",
-            "optics": req_dict["optics"],
-            "task": "focus",
-            "pipeline": req_dict["pipeline"],
-            "frames": len(per_frame),
-            "particle_count": len(all_rows),
-            "sized_particle_count": len(diams),
-        }
-    )
-    (output_dir / "hybrid_summary.json").write_text(json.dumps(hybrid_summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    return hybrid_summary

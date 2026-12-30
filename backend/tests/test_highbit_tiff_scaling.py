@@ -73,14 +73,15 @@ def test_synthetic_bit_depths_and_alignment() -> None:
         assert abs(float(f12d[0, 0]) - expected_12d) < 1e-4
         assert int(g12d[0, 0]) == int(round(expected_12d))
 
-        # 4. Untagged 10-bit / 12-bit / 14-bit / 16-bit in I;16 container
+        # 4. When effective bit depth is unknown, keep the same container scale in every frame.
         for bits, ceil_v in ((10, 1023), (12, 4095), (14, 16383), (16, 65535)):
             arr = np.linspace(0, ceil_v, 64 * 64, dtype=np.uint16).reshape(64, 64)
+            arr[0, 0] = 512
             p = tmp / f"img_{bits}bit_untagged.tiff"
             Image.fromarray(arr).save(p)
             g, f = read_gray(p), load_grayscale(p)
-            assert g.min() == 0 and g.max() == 255, f"{bits}bit failed: [{g.min()}, {g.max()}]"
-            assert abs(float(f.max()) - 255.0) < 1e-4
+            assert abs(float(f.max()) - ceil_v * 255.0 / 65535.0) < 1e-4
+            assert abs(float(f[0, 0]) - 512 * 255.0 / 65535.0) < 1e-4
             assert np.max(np.abs(g.astype(np.float32) - np.rint(f))) == 0.0
 
         # 5. Left-shifted 12-bit in 16-bit (0..65520) -> /257 -> [0, 255]

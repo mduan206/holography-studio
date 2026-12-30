@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 from shutil import copy2, rmtree
@@ -13,7 +15,7 @@ import subprocess
 import sys
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,9 +39,9 @@ from backend.config import (
 )
 from backend.batch_suite import (
     STORAGE_PROFILE_INFO,
-    compact_job_dir,
     discover_combustion_segments,
     get_disk_free_gb,
+    job_input_fingerprint,
     measure_dir_bytes,
 )
 from backend.inference_engine import WARM_REGISTRY
@@ -74,7 +76,7 @@ from backend.schemas import (
     TrackListResponse,
 )
 from backend.storage import StudioStorage, write_particles_parquet
-from backend.tracking import compute_3d_tracks
+from backend.tracking import compute_3d_tracks, source_frame_ticks
 from backend.zslice_service import ZSliceService
 
 
@@ -157,10 +159,13 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         lifespan=lifespan,
     )
 
+    allowed_origins = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+                       "http://127.0.0.1:5173", "http://localhost:5173"]
+    allowed_origins.extend(origin.strip() for origin in os.environ.get("HOLORESNET_STUDIO_CORS_ORIGINS", "").split(",")
+                           if origin.strip())
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=allowed_origins,
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=[
@@ -168,6 +173,17 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             "X-Z-Mm", "X-Vmin", "X-Vmax", "X-Map-Name", "X-Mean", "X-P50", "X-P90", "X-Active-Frac",
         ],
     )
+
+    def allowed_browser_origin(origin: str | None, host: str | None) -> bool:
+        return not origin or origin in allowed_origins or origin in (f"http://{host}", f"https://{host}")
+
+    @app.middleware("http")
+    async def check_browser_origin(request: Request, call_next):
+        if request.url.path.startswith("/api/") and not allowed_browser_origin(
+            request.headers.get("origin"), request.headers.get("host")
+        ):
+            return Response(status_code=403)
+        return await call_next(request)
 
     # Expose services on app.state for tests & desktop wrapper
     app.state.data_dir = base_dir
@@ -205,6 +221,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "service": "holoresnet-studio",
             "version": __version__,
             "gpu_available": torch.cuda.is_available(),
             "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
@@ -788,26 +805,12 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
 
     @app.post("/api/jobs/{job_id}/compact")
     def compact_job(job_id: str, req: JobCompactRequest) -> dict[str, Any]:
-        job = storage.get_job(job_id, include_detail=False)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"任务不存在：{job_id}")
-        if job["status"] in ("running", "paused", "queued"):
-            raise HTTPException(status_code=409, detail="仅支持对已完成或已取消的任务执行存储压缩。")
-        out_dir = Path(job["output_dir"])
-        stats = compact_job_dir(out_dir, req.storage_profile)
-        for fr in storage.list_frames(job_id):
-            fdir = Path(fr["frame_dir"])
-            if fdir.is_dir():
-                diag_p = fdir / "diagnostics.npz"
-                fr["has_diagnostics"] = diag_p.is_file()
-                if not diag_p.is_file():
-                    fr["available_diagnostics"] = []
-                fr["has_all_focus_clean"] = (
-                    (fdir / "ALL_FOCUS_clean.png").is_file()
-                    or (fdir / "ALL_FOCUS_clean.jpg").is_file()
-                    or (fdir / "ALL_FOCUS_clean.webp").is_file()
-                )
-                storage.upsert_frame(fr)
+        try:
+            stats = job_manager.compact_job(job_id, req.storage_profile)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"任务不存在：{job_id}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"job_id": job_id, **stats}
 
     @app.post("/api/jobs/{job_id}/frames/{frame_index}/particles/{particle_id}/recheck")
@@ -852,14 +855,9 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         if job is None:
             raise HTTPException(status_code=404, detail=f"任务不存在：{job_id}")
         frame = storage.get_frame(job_id, frame_index)
-        if frame is not None:
-            img_path = Path(frame["source_image"])
-        else:
-            imgs = (job.get("config") or {}).get("images") or []
-            if 1 <= frame_index <= len(imgs):
-                img_path = Path(imgs[frame_index - 1])
-            else:
-                raise HTTPException(status_code=404, detail=f"帧不存在：{job_id} #{frame_index}")
+        if frame is None:
+            raise HTTPException(status_code=409, detail="请在该帧推理完成后再框选复算。")
+        img_path = Path(frame["source_image"])
         if not img_path.is_file():
             raise HTTPException(status_code=404, detail=f"原始全息图不存在：{img_path}")
         mag, direction, gpu_device = _resolve_job_optics_params(job)
@@ -886,8 +884,10 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
     # --------------------------------------- 3D Temporal Trajectory Tracking --
     @app.post("/api/jobs/{job_id}/tracks/compute", response_model=TrackListResponse)
     def compute_tracks_endpoint(job_id: str, req: TrackComputeRequest) -> dict[str, Any]:
-        if storage.get_job(job_id, include_detail=False) is None:
+        job = storage.get_job(job_id)
+        if job is None:
             raise HTTPException(status_code=404, detail=f"任务不存在：{job_id}")
+        revision = storage.particle_revision(job_id)
         all_parts = storage.query_particles(
             job_id,
             valid_only=req.valid_only,
@@ -902,8 +902,10 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             max_diam_ratio=req.max_diam_ratio,
             max_frame_gap=req.max_frame_gap,
             min_track_len=req.min_track_len,
+            frame_ticks=source_frame_ticks(job["config"].get("images", [])),
         )
-        storage.save_job_tracks(job_id, req.fps_hz, tracks, assignment)
+        if not storage.save_job_tracks(job_id, req.fps_hz, tracks, assignment, particle_revision=revision):
+            raise HTTPException(status_code=409, detail="追踪期间粒子结果已更新，请重新计算轨迹。")
         return {
             "job_id": job_id,
             "fps_hz": req.fps_hz,
@@ -1090,12 +1092,6 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         root_name = Path(req.root_dir).name or "batch_suite"
         suite_name = (req.name or f"{root_name} ({len(req.segments)}段×{len(req.pipelines)}模)").strip()
 
-        # Index existing completed jobs by (name, pipeline) for optional skip-existing reuse
-        existing_completed: dict[tuple[str, str], str] = {}
-        if req.skip_existing:
-            for ej in storage.list_jobs(status="completed", limit=500):
-                existing_completed[(ej["name"], ej["pipeline"])] = ej["job_id"]
-
         calibs = _discover_calibrations()
         pairs: list[tuple[str, Any]] = []
         if req.schedule_order == "by_model":
@@ -1107,17 +1103,12 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 for pipe in req.pipelines:
                     pairs.append((pipe, seg))
 
-        created_job_ids: list[str] = []
-        reused_count = 0
+        prepared_jobs: list[tuple[JobCreateRequest, str]] = []
+        file_digests: dict[Path, str] = {}
         for pipe, seg in pairs:
             short_m = _SHORT_MODEL_LABELS.get(pipe, pipe)
             seg_disp = seg.display_name or f"{seg.condition}/{seg.segment_name}"
             job_name = f"[{seg_disp}] {short_m}"
-
-            if req.skip_existing and (job_name, pipe) in existing_completed:
-                created_job_ids.append(existing_completed[(job_name, pipe)])
-                reused_count += 1
-                continue
 
             cal_path = seg.lens_calibration
             if not cal_path:
@@ -1130,54 +1121,55 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 else (100.0 if req.focus_mode == "particles" and req.complex_physical_focus else 80.0)
             )
 
-            job_req = JobCreateRequest(
-                name=job_name,
-                pipeline=pipe,
-                optics=seg.optics,
-                lens_calibration=cal_path,
-                images=list(seg.images),
-                substrate_mode=req.substrate_mode,
-                max_particles_per_frame=req.max_particles_per_frame,
-                b5_score_threshold=req.b5_score_threshold,
-                physical_focus={
-                    "mode": req.focus_mode,
-                    "start_mm": start_mm,
-                    "stop_mm": stop_mm,
-                    "coarse_step_mm": 1.0,
-                    "fine_step_mm": 0.1,
-                    "detector_confidence": 0.05,
-                },
-                gpu_device=req.gpu_device,
-                save_diagnostics=req.save_diagnostics,
-                high_fidelity_sizing=req.high_fidelity_sizing,
-                complex_physical_focus=req.complex_physical_focus,
-                morph_contour_sizing=req.morph_contour_sizing,
-                large_particle_soot_review=req.large_particle_soot_review,
-                v5_band_mode=req.v5_band_mode,
-                v5_z_min_mm=req.v5_z_min_mm,
-                v5_z_max_mm=req.v5_z_max_mm,
-                storage_profile=req.storage_profile,
-                tags=[
-                    *req.tags,
-                    f"suite:{suite_id}",
-                    f"cond:{seg.condition}",
-                    f"seg:{seg.segment_name}",
-                    f"model:{pipe}",
-                ],
-            )
             try:
-                j = job_manager.submit_job(job_req)
-            except (FileNotFoundError, ValueError) as exc:
+                job_req = JobCreateRequest(
+                    name=job_name,
+                    pipeline=pipe,
+                    optics=seg.optics,
+                    lens_calibration=cal_path,
+                    images=list(seg.images),
+                    substrate_mode=req.substrate_mode,
+                    max_particles_per_frame=req.max_particles_per_frame,
+                    b5_score_threshold=req.b5_score_threshold,
+                    physical_focus={
+                        "mode": req.focus_mode,
+                        "start_mm": start_mm,
+                        "stop_mm": stop_mm,
+                        "coarse_step_mm": 1.0,
+                        "fine_step_mm": 0.1,
+                        "detector_confidence": 0.05,
+                    },
+                    gpu_device=req.gpu_device,
+                    save_diagnostics=req.save_diagnostics,
+                    high_fidelity_sizing=req.high_fidelity_sizing,
+                    complex_physical_focus=req.complex_physical_focus,
+                    morph_contour_sizing=req.morph_contour_sizing,
+                    large_particle_soot_review=req.large_particle_soot_review,
+                    v5_band_mode=req.v5_band_mode,
+                    v5_z_min_mm=req.v5_z_min_mm,
+                    v5_z_max_mm=req.v5_z_max_mm,
+                    storage_profile=req.storage_profile,
+                    tags=[
+                        *req.tags,
+                        f"suite:{suite_id}",
+                        f"cond:{seg.condition}",
+                        f"seg:{seg.segment_name}",
+                        f"model:{pipe}",
+                    ],
+                )
+                job_req = job_manager.validate_job(job_req)
+                prepared_jobs.append((job_req, job_input_fingerprint(job_req, file_digests)))
+            except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"片段 {seg_disp} ({pipe}) 提交失败：{exc}") from exc
-            created_job_ids.append(j["job_id"])
 
-        suite_row = storage.create_suite(
+        suite_row, reused_count = job_manager.submit_suite(
+            prepared_jobs,
+            reuse=req.skip_existing,
             suite_id=suite_id,
             name=suite_name,
             root_dir=str(Path(req.root_dir).expanduser().resolve()),
             storage_profile=req.storage_profile,
             config=req.model_dump(exclude={"segments"}),
-            job_ids=created_job_ids,
             segments=[
                 {
                     "segment_id": s.segment_id,
@@ -1230,8 +1222,11 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         compacted_jobs = 0
         for jid in s.get("job_ids") or []:
             j = storage.get_job(jid, include_detail=False)
-            if j and j["status"] in ("completed", "cancelled"):
-                stats = compact_job_dir(Path(j["output_dir"]), req.storage_profile)
+            if j and f"suite:{suite_id}" in j["tags"] and j["status"] in ("completed", "cancelled"):
+                try:
+                    stats = job_manager.compact_job(jid, req.storage_profile)
+                except (KeyError, ValueError):
+                    continue
                 total_freed += float(stats["freed_mb"])
                 compacted_jobs += 1
         return {
@@ -1400,15 +1395,20 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
 
     @app.post("/api/files/save-content-dialog", response_model=SaveDialogResponse)
     def save_content_via_dialog(req: SaveContentDialogRequest) -> dict[str, Any]:
+        try:
+            raw = base64.b64decode(req.content_base64, validate=True)
+            if req.file_ext == "png" and req.png_dpi is not None:
+                with Image.open(BytesIO(raw), formats=("PNG",)) as img:
+                    tagged = BytesIO()
+                    img.save(tagged, format="PNG", dpi=(req.png_dpi, req.png_dpi))
+                    raw = tagged.getvalue()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=f"无效文件内容：{exc}") from exc
         init_dir = _resolve_save_init_dir(req.initial_dir)
         title = req.title or f"保存结果文件 (.{req.file_ext})"
         chosen = _run_save_dialog("file", init_dir, title, req.default_filename, req.file_ext)
         if not chosen:
             return {"cancelled": True, "saved_path": None, "files_saved": 0}
-        try:
-            raw = base64.b64decode(req.content_base64)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"无效文件内容编码：{exc}") from exc
         dst = Path(chosen).resolve()
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(raw)
@@ -1417,6 +1417,9 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
     # ------------------------------------------------- WebSocket Telemetry --
     @app.websocket("/ws/telemetry")
     async def ws_telemetry(ws: WebSocket):
+        if not allowed_browser_origin(ws.headers.get("origin"), ws.headers.get("host")):
+            await ws.close(code=1008)
+            return
         await ws.accept()
         await hub.register(ws)
         try:

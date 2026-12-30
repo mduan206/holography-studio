@@ -52,8 +52,9 @@ def detect_highbit_full_scale(image: Image.Image, pixels: np.ndarray) -> float:
       1. TIFF tag 258 (`BitsPerSample`) when 8 <= bps < 16 and `max <= (1 << bps) - 1`.
       2. TIFF tag 281 (`MaxSampleValue`) when 255 <= msv <= 65535 and `max <= msv`.
       3. TIFF tag 270 (`ImageDescription`) matching `10bit` / `12bit` / `14bit`.
-      4. Untagged container heuristic based on pixel peak (`<=1023 -> 1023`,
-         `<=4095 -> 4095`, `<=16383 -> 16383`, else `65535` i.e. `/ 257`).
+      4. Use the container scale for unsigned 16-bit images. Their peak is
+         scene-dependent; using it to infer effective sensor bit depth flickers
+         between scales inside a single sequence.
     """
     pmax = float(pixels.max()) if pixels.size else 0.0
     if pmax <= 0.0:
@@ -91,7 +92,9 @@ def detect_highbit_full_scale(image: Image.Image, pixels: np.ndarray) -> float:
                 if pmax <= nominal:
                     return nominal
 
-    if not image.mode.startswith("I;16") and pmax <= 255.0:
+    if image.mode.startswith("I;16"):
+        return 65535.0
+    if pmax <= 255.0:
         return 255.0
     if pmax <= 1023.0:
         return 1023.0

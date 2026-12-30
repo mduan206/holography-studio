@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import contextmanager
+import csv
 from datetime import datetime, timezone
 import json
 import math
@@ -189,12 +192,25 @@ class StudioStorage:
         self.db_path = Path(db_path).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._particle_revisions: dict[str, int] = {}
         self._conn = duckdb.connect(str(self.db_path))
         self._init_schema()
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    @contextmanager
+    def transaction(self):
+        with self._lock:
+            self._conn.execute("BEGIN TRANSACTION")
+            try:
+                yield
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            else:
+                self._conn.execute("COMMIT")
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -427,6 +443,42 @@ class StudioStorage:
             cols = [desc[0] for desc in cur.description]
         return [self._row_to_job(cols, r, include_detail=False) for r in rows]
 
+    def reusable_jobs(self, fingerprints: set[str]) -> dict[str, str]:
+        with self._lock:
+            candidates = self._conn.execute(
+                "SELECT job_id, json_extract_string(config_json, '$.input_fingerprint'), "
+                "output_dir, total_frames, particle_count, config_json FROM jobs WHERE status = 'completed' "
+                "AND json_extract_string(config_json, '$.input_fingerprint') IN (SELECT unnest(?)) "
+                "ORDER BY created_at DESC, job_id DESC", [sorted(fingerprints)],
+            ).fetchall()
+            matches = {}
+            for job_id, fingerprint, output_dir, frame_count, particle_count, config_json in candidates:
+                if fingerprint in matches:
+                    continue
+                output = Path(output_dir)
+                if not all((output / filename).is_file() for filename in ("batch_summary.json", "particles.parquet")):
+                    continue
+                frames = self.list_frames(job_id)
+                if len(frames) != frame_count or sum(f["particle_count"] for f in frames) != particle_count:
+                    continue
+                if not all(Path(f["frame_dir"]).is_dir() for f in frames):
+                    continue
+                profile = json.loads(config_json).get("storage_profile", "full")
+                try:
+                    markers = [Path(f["frame_dir"]) / ".compacted" for f in frames]
+                    if profile == "full" and any(marker.exists() for marker in markers):
+                        continue
+                    if profile == "balanced" and any(
+                        marker.is_file() and marker.read_text(encoding="utf-8").strip() == "compact" for marker in markers
+                    ):
+                        continue
+                    if pq.read_metadata(output / "particles.parquet").num_rows != particle_count:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                matches[fingerprint] = job_id
+            return matches
+
     def delete_job(self, job_id: str) -> bool:
         with self._lock:
             cur = self._conn.execute("SELECT 1 FROM jobs WHERE job_id = ?", [job_id])
@@ -501,6 +553,30 @@ class StudioStorage:
         d = dict(zip(cols, row))
         d["available_diagnostics"] = json.loads(d.pop("available_diagnostics_json", "[]") or "[]")
         return d
+
+    def has_frame_checkpoint(self, job_id: str, frame_index: int) -> bool:
+        with self._lock:
+            frame = self.get_frame(job_id, frame_index)
+            if frame is None:
+                return False
+            count = self._conn.execute(
+                "SELECT COUNT(*) FROM particles WHERE job_id = ? AND frame_index = ? "
+                "AND COALESCE(review_status, 'unreviewed') != 'deleted'",
+                [job_id, frame_index],
+            ).fetchone()[0]
+            return count == frame["particle_count"]
+
+    def record_inference_frame(self, frame: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+        job_id, frame_index = frame["job_id"], int(frame["frame_index"])
+        with self.transaction():
+            if self.has_frame_checkpoint(job_id, frame_index):
+                return self.get_frame(job_id, frame_index)
+            if len(rows) != frame["particle_count"] or len({r.get("particle_id") for r in rows}) != len(rows):
+                raise ValueError(f"帧 #{frame_index} 颗粒表不完整，无法登记断点")
+            self.upsert_frame_particles(job_id, frame_index, rows)
+            self.upsert_frame(frame)
+            self._invalidate_tracks_locked(job_id)
+        return frame
 
     def replace_job_particles(self, job_id: str, rows: list[dict[str, Any]], parquet_path: Path | None = None) -> dict[str, Any]:
         """Bulk-insert all particles for a job via Arrow zero-copy + write Parquet."""
@@ -800,28 +876,68 @@ class StudioStorage:
         )
         return agg
 
-    def sync_job_disk_artifacts(self, job_id: str) -> None:
+    def sync_job_disk_artifacts(self, job_id: str, *, finalize: bool = False) -> dict[str, Any]:
         """Keep `particles.parquet` and `particle_measurements.csv` on disk aligned with live DuckDB state."""
-        job = self.get_job(job_id, include_detail=False)
-        if job is None:
-            return
-        out_dir = Path(job["output_dir"])
-        if not out_dir.is_dir():
-            return
-        rows = self.export_active_particles_rows(job_id)
-        pq_path = out_dir / "particles.parquet"
-        if pq_path.is_file() or rows:
-            write_particles_parquet(pq_path, job_id, rows)
-        csv_path = out_dir / "particle_measurements.csv"
-        if csv_path.is_file():
-            import csv as _csv
-            fieldnames = [c for c, _, _ in PARTICLE_COLUMNS if c != "edit_history_json"]
-            tmp = csv_path.with_suffix(".csv.tmp")
-            with tmp.open("w", encoding="utf-8-sig", newline="") as f:
-                writer = _csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-                writer.writeheader()
-                writer.writerows(rows)
-            tmp.replace(csv_path)
+        with self._lock:
+            agg = self.compute_job_aggregate(job_id)
+            job = self.get_job(job_id, include_detail=False)
+            if job is None:
+                return agg
+            out_dir = Path(job["output_dir"])
+            if not out_dir.is_dir() or (not finalize and job["status"] not in ("completed", "cancelled")):
+                return agg
+            frames = self.list_frames(job_id)
+            rows = self.export_active_particles_rows(job_id)
+            if finalize:
+                actual_counts = Counter(row["frame_index"] for row in rows)
+                if [f["frame_index"] for f in frames] != list(range(1, job["total_frames"] + 1)) or any(
+                    actual_counts[frame["frame_index"]] != frame["particle_count"] for frame in frames
+                ) or sum(f["particle_count"] for f in frames) != len(rows):
+                    raise ValueError("帧清单与颗粒表不一致，无法完成任务")
+            write_particles_parquet(out_dir / "particles.parquet", job_id, rows)
+            csv_path = out_dir / "particle_measurements.csv"
+            if finalize or csv_path.is_file():
+                fieldnames = [c for c, _, _ in PARTICLE_COLUMNS if c != "edit_history_json"]
+                if csv_path.is_file():
+                    with csv_path.open(encoding="utf-8-sig", newline="") as f:
+                        reader = csv.DictReader(f)
+                        fieldnames = list(dict.fromkeys([*(reader.fieldnames or ()), *fieldnames]))
+                        old = {(r.get("frame_index"), r.get("particle_id")): r for r in reader}
+                    rows = [{**old.get((str(r["frame_index"]), str(r["particle_id"])), {}), **r} for r in rows]
+                tmp = csv_path.with_suffix(".csv.tmp")
+                with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+                    writer.writeheader()
+                    writer.writerows(rows)
+                tmp.replace(csv_path)
+            zs = [r["reconstruction_z_mm"] for r in rows if r["reconstruction_z_mm"] is not None]
+            metrics = {**agg, "frames": len(frames), "min_z_mm": min(zs, default=None),
+                       "max_z_mm": max(zs, default=None),
+                       "refined_particle_count": sum(r["refinement_applied"] for r in rows)}
+            for name in ("batch_summary", "hybrid_summary"):
+                path = out_dir / f"{name}.json"
+                if not finalize and not path.is_file():
+                    continue
+                data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+                if name == "batch_summary":
+                    previous = {f.get("frame_index", i): f for i, f in enumerate(data.get("per_frame", []), 1)}
+                    data["per_frame"] = [
+                        {**previous.get(f["frame_index"], {}), **f, "output": f["frame_dir"]} for f in frames
+                    ]
+                data.update(metrics)
+                tmp = path.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+                tmp.replace(path)
+            return agg
+
+    def _invalidate_tracks_locked(self, job_id: str) -> None:
+        self._particle_revisions[job_id] = self._particle_revisions.get(job_id, 0) + 1
+        if self._conn.execute("DELETE FROM tracks WHERE job_id = ? RETURNING track_id", [job_id]).fetchone():
+            self._conn.execute("UPDATE particles SET track_id = NULL WHERE job_id = ?", [job_id])
+
+    def particle_revision(self, job_id: str) -> int:
+        with self._lock:
+            return self._particle_revisions.get(job_id, 0)
 
     def set_particle_review(
         self,
@@ -866,6 +982,8 @@ class StudioStorage:
                 f"UPDATE particles SET {', '.join(sets)} WHERE job_id = ? AND frame_index = ? AND particle_id = ?",
                 vals,
             )
+            if filtered_updates or (review_status == "deleted") != (cur_row.get("review_status") == "deleted"):
+                self._invalidate_tracks_locked(job_id)
             agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
         self.sync_job_disk_artifacts(job_id)
         return self.get_particle(job_id, frame_index, particle_id), agg
@@ -906,6 +1024,7 @@ class StudioStorage:
                 f"UPDATE particles SET {', '.join(sets)} WHERE job_id = ? AND frame_index = ? AND particle_id = ?",
                 vals,
             )
+            self._invalidate_tracks_locked(job_id)
             agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
         self.sync_job_disk_artifacts(job_id)
         return self.get_particle(job_id, frame_index, particle_id), agg, True
@@ -928,6 +1047,7 @@ class StudioStorage:
                 f"INSERT INTO particles ({', '.join(col_names)}) VALUES ({placeholders})",
                 [norm[c] for c in col_names],
             )
+            self._invalidate_tracks_locked(job_id)
             agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
         self.sync_job_disk_artifacts(job_id)
         inserted = self.get_particle(job_id, frame_index, new_pid)
@@ -939,8 +1059,12 @@ class StudioStorage:
         fps_hz: float,
         tracks: list[dict[str, Any]],
         assignment: dict[tuple[int, int], int],
-    ) -> None:
-        with self._lock:
+        *,
+        particle_revision: int,
+    ) -> bool:
+        with self.transaction():
+            if self.get_job(job_id, include_detail=False) is None or self.particle_revision(job_id) != particle_revision:
+                return False
             self._conn.execute("DELETE FROM tracks WHERE job_id = ?", [job_id])
             self._conn.execute("UPDATE particles SET track_id = NULL WHERE job_id = ?", [job_id])
             for (fidx, pid), tid in assignment.items():
@@ -979,6 +1103,9 @@ class StudioStorage:
                         json.dumps(tr["points"], ensure_ascii=False),
                     ],
                 )
+
+        self.sync_job_disk_artifacts(job_id)
+        return True
 
     def list_job_tracks(self, job_id: str) -> tuple[float | None, list[dict[str, Any]]]:
         with self._lock:
