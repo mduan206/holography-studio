@@ -407,6 +407,25 @@ class SingleGPUJobManager:
             parquet_path = output_dir / "particles.parquet"
             agg = self.storage.replace_job_particles(job_id, all_rows, parquet_path=parquet_path)
 
+            storage_profile = str(req_dict.get("storage_profile", "full") or "full")
+            if storage_profile != "full":
+                from backend.batch_suite import compact_job_dir
+                summary["storage_stats"] = compact_job_dir(output_dir, storage_profile)
+                # Refresh frame flags (has_diagnostics may have changed on non-keyframes in compact mode)
+                for fr in self.storage.list_frames(job_id):
+                    fdir = Path(fr["frame_dir"])
+                    if fdir.is_dir():
+                        diag_p = fdir / "diagnostics.npz"
+                        fr["has_diagnostics"] = diag_p.is_file()
+                        if not diag_p.is_file():
+                            fr["available_diagnostics"] = []
+                        fr["has_all_focus_clean"] = (
+                            (fdir / "ALL_FOCUS_clean.png").is_file()
+                            or (fdir / "ALL_FOCUS_clean.jpg").is_file()
+                            or (fdir / "ALL_FOCUS_clean.webp").is_file()
+                        )
+                        self.storage.upsert_frame(fr)
+
             elapsed = time.perf_counter() - ctrl.started_monotonic
             total_f = len(req_dict["images"])
             self.storage.update_job(

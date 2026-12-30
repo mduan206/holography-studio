@@ -7,6 +7,7 @@ import { WebGL2HologramViewer } from './components/WebGL2HologramViewer';
 import { FocusCurvePanel } from './components/FocusCurvePanel';
 import { ParticleCloud3D } from './components/ParticleCloud3D';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
+import { BatchSuitePanel } from './components/BatchSuitePanel';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('viewer');
@@ -211,6 +212,17 @@ export default function App() {
       }
       setParticleRefreshTick((t) => t + 1);
       refreshJobs();
+      const curId = selectedJobIdRef.current;
+      if (curId) {
+        api
+          .listFrames(curId)
+          .then((list) => {
+            if (selectedJobIdRef.current === curId) {
+              setFrames(list);
+            }
+          })
+          .catch(() => {});
+      }
     },
     [refreshJobs]
   );
@@ -326,11 +338,44 @@ export default function App() {
             ))}
 
           {activeTab === 'cloud3d' && (
-            <ParticleCloud3D jobId={selectedJobId} totalFrames={selectedJob?.completed_frames || selectedJob?.total_frames || 1} />
+            <ParticleCloud3D
+              jobId={selectedJobId}
+              totalFrames={selectedJob?.completed_frames || selectedJob?.total_frames || 1}
+              minConfidence={minConfidence}
+              onMinConfidenceChange={setMinConfidence}
+              refreshTick={particleRefreshTick}
+            />
           )}
 
           {activeTab === 'analytics' && (
-            <AnalyticsPanel jobs={jobs} compareJobIds={compareJobIds} onToggleCompare={handleToggleCompare} />
+            <AnalyticsPanel
+              jobs={jobs}
+              compareJobIds={compareJobIds}
+              onToggleCompare={handleToggleCompare}
+              minConfidence={minConfidence}
+              onMinConfidenceChange={setMinConfidence}
+              refreshTick={particleRefreshTick}
+            />
+          )}
+
+          {activeTab === 'suite' && (
+            <BatchSuitePanel
+              capabilities={capabilities}
+              jobs={jobs}
+              onOpenJobIn2D={(jid) => {
+                setSelectedJobId(jid);
+                setActiveTab('viewer');
+              }}
+              onOpenJobIn3D={(jid) => {
+                setSelectedJobId(jid);
+                setActiveTab('cloud3d');
+              }}
+              onCompareJobs={(jids) => {
+                setCompareJobIds(jids);
+                setActiveTab('analytics');
+              }}
+              onJobsChanged={refreshJobs}
+            />
           )}
         </main>
       </div>

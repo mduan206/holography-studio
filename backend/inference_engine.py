@@ -609,8 +609,12 @@ def _parse_frame_dir_record(job_id: str, frame_index: int, frame_dir: Path) -> t
         "max_z_mm": summary.get("max_z_mm"),
         "coarse_ms": summary.get("coarse_ms"),
         "temporal_state": summary.get("temporal_state"),
-        "has_all_focus": (frame_dir / "ALL_FOCUS.png").is_file(),
-        "has_all_focus_clean": (frame_dir / "ALL_FOCUS_clean.png").is_file(),
+        "has_all_focus": (frame_dir / "ALL_FOCUS.png").is_file()
+        or (frame_dir / "ALL_FOCUS_clean.jpg").is_file()
+        or (frame_dir / "ALL_FOCUS_clean.png").is_file(),
+        "has_all_focus_clean": (frame_dir / "ALL_FOCUS_clean.png").is_file()
+        or (frame_dir / "ALL_FOCUS_clean.jpg").is_file()
+        or (frame_dir / "ALL_FOCUS_clean.webp").is_file(),
         "has_diagnostics": diag_path.is_file(),
         "available_diagnostics": avail_diag,
     }
@@ -632,7 +636,7 @@ def detect_completed_frames(output_dir: Path, images: list[str]) -> dict[int, Pa
         if (
             cand.is_dir()
             and (cand / "summary.json").is_file()
-            and (cand / "focused_particle_measurements.csv").is_file()
+            and ((cand / "focused_particle_measurements.csv").is_file() or (cand / ".compacted").is_file())
         ):
             completed[idx] = cand
     return completed
@@ -660,6 +664,9 @@ def execute_studio_job(
     all_images = [str(Path(p).resolve()) for p in req_dict["images"]]
     total_frames = len(all_images)
     save_diag = bool(req_dict.get("save_diagnostics", True))
+    storage_profile = str(req_dict.get("storage_profile", "full") or "full")
+    key_frame_indices = {1, max(1, (total_frames + 1) // 2), max(1, total_frames)}
+    from backend.batch_suite import apply_storage_profile_to_frame
 
     completed_map = detect_completed_frames(output_dir, all_images)
     pending_indices = [i for i in range(1, total_frames + 1) if i not in completed_map]
@@ -685,9 +692,14 @@ def execute_studio_job(
                     stem = Path(all_images[fidx - 1]).stem
                     fdir = frames_root / f"{fidx:05d}_{stem}"
                     if fdir.is_dir():
-                        if save_diag:
+                        is_kf = fidx in key_frame_indices
+                        if save_diag and (storage_profile != "compact" or is_kf):
                             maps = WARM_REGISTRY.snapshot_diagnostics()
                             _save_diagnostics_npz(fdir, maps)
+                        if storage_profile != "full":
+                            apply_storage_profile_to_frame(
+                                fdir, storage_profile, is_keyframe=is_kf, remove_frame_csv=False
+                            )
                         fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
                         ingested.add(fidx)
                         on_frame_saved(fmeta, frows)
@@ -737,9 +749,14 @@ def execute_studio_job(
                     src_dir = stage_frames_root / f"{local_idx:05d}_{stem}"
                     dst_dir = frames_root / f"{global_idx:05d}_{stem}"
                     if src_dir.is_dir():
-                        if save_diag:
+                        is_kf = global_idx in key_frame_indices
+                        if save_diag and (storage_profile != "compact" or is_kf):
                             maps = WARM_REGISTRY.snapshot_diagnostics()
                             _save_diagnostics_npz(src_dir, maps)
+                        if storage_profile != "full":
+                            apply_storage_profile_to_frame(
+                                src_dir, storage_profile, is_keyframe=is_kf, remove_frame_csv=False
+                            )
                         _rewrite_frame_index(src_dir, global_idx)
                         if dst_dir.exists():
                             shutil.rmtree(dst_dir)

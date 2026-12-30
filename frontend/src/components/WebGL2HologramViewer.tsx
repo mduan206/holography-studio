@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { FrameSummary, ParticleRecord, RawDiagResult } from '../api/types';
+import { NumericInput } from './NumericInput';
 
 type BaseViewMode = 'zslice' | 'all_focus' | 'raw';
 type DiagOverlayMode = 'none' | 'alpha_pod' | 'alpha_static' | 'focus_attn' | 'k_eff' | 'w_raw' | 'w_static' | 'w_pod';
@@ -530,17 +531,19 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
   ]);
 
   // Re-render whenever visual parameters or container size change
+  const renderFrameRef = useRef(renderFrame);
   useEffect(() => {
+    renderFrameRef.current = renderFrame;
     renderFrame();
   }, [renderFrame]);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => renderFrame());
+    const ro = new ResizeObserver(() => renderFrameRef.current());
     ro.observe(el);
     return () => ro.disconnect();
-  }, [renderFrame]);
+  }, []);
 
   // Fetch & upload Z-slice raw_u8 texture with latest-wins coalescing
   const requestZSlice = useCallback(
@@ -578,13 +581,14 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
     [autoContrast, frameIndex, jobId, renderFrame]
   );
 
-  // Load Base Texture when mode / frame / zMm changes
+  // Load Base Texture when mode / frame / zMm changes (separate zslice vs static image so ALL FOCUS never flickers)
   useEffect(() => {
-    if (!jobId || frameIndex < 1) return;
-    if (baseMode === 'zslice') {
-      requestZSlice(zMm);
-      return;
-    }
+    if (!jobId || frameIndex < 1 || baseMode !== 'zslice') return;
+    requestZSlice(zMm);
+  }, [baseMode, frameIndex, jobId, requestZSlice, zMm]);
+
+  useEffect(() => {
+    if (!jobId || frameIndex < 1 || baseMode === 'zslice') return;
     let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -598,13 +602,13 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
       st.isRgbBase = true;
       setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
       setReconMs(null);
-      renderFrame();
+      renderFrameRef.current();
     };
     img.src = api.frameImageUrl(jobId, frameIndex, baseMode === 'all_focus' ? 'all_focus_clean' : 'raw');
     return () => {
       cancelled = true;
     };
-  }, [baseMode, frameIndex, jobId, requestZSlice, renderFrame, zMm]);
+  }, [baseMode, frameIndex, jobId]);
 
   // Load Diagnostic Overlay Texture (Panel 2)
   useEffect(() => {
@@ -904,14 +908,15 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
                   onChange={(e) => onMinConfidenceChange(Number(e.target.value))}
                   className="sci-slider w-16"
                 />
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={1}
                   step={0.02}
+                  decimals={2}
                   value={minConfidence}
-                  onChange={(e) => onMinConfidenceChange(Math.max(0, Math.min(1, Number(e.target.value) || 0)))}
-                  className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+                  onChange={onMinConfidenceChange}
+                  className="ml-input w-[64px] !h-5 font-mono-num text-right text-[11px]"
+                  title="输入 0.00–1.00（支持直接输入小数，回车确认）"
                 />
                 <SlidersHorizontal className="w-3 h-3 text-[#505050] ml-1" />
                 <input
@@ -957,6 +962,27 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
           <div className="ml-group-label">ROI 加密与视图</div>
         </div>
       </div>
+
+      {particles.length > 0 &&
+        showBoxes &&
+        particles.every((p) => p.confidence < minConfidence) && (
+          <div
+            className="px-3 py-1 border-b text-[11px] flex items-center justify-between gap-2 shrink-0"
+            style={{ background: '#FFF6DC', borderColor: '#E3C36A', color: '#8A5A00' }}
+          >
+            <span>
+              当前置信度阈值 <strong>≥ {minConfidence.toFixed(2)}</strong> 已过滤掉本帧全部 {particles.length} 个粒子，因此画面无框且无法点选。
+            </span>
+            <button
+              type="button"
+              onClick={() => onMinConfidenceChange(0)}
+              className="ml-btn ml-btn-sm shrink-0"
+              style={{ borderColor: '#D9822B', background: '#FFFFFF', color: '#8A5A00' }}
+            >
+              重置置信度为 0.00
+            </button>
+          </div>
+        )}
 
       {(roiDrawMode || roiNotice) && (
         <div
@@ -1049,15 +1075,15 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
             className="sci-slider flex-1"
           />
           <div className="flex items-center gap-1 shrink-0">
-            <input
-              type="number"
+            <NumericInput
               min={0}
               max={120}
               step={0.1}
+              decimals={2}
               value={zMm}
-              onChange={(e) => {
+              onChange={(v) => {
                 if (baseMode !== 'zslice') setBaseMode('zslice');
-                onZMmChange(Math.max(0, Math.min(120, Number(e.target.value) || 0)));
+                onZMmChange(v);
               }}
               className="ml-input w-[74px] font-mono-num text-right !h-5"
             />

@@ -72,6 +72,29 @@ PARTICLE_COLUMNS: tuple[tuple[str, str, pa.DataType], ...] = (
     ("outer_dark_frac_global", "DOUBLE", pa.float64()),
     ("scale_inflation_ratio", "DOUBLE", pa.float64()),
     ("axial_tenengrad_prominence", "DOUBLE", pa.float64()),
+    ("edit_history_json", "VARCHAR", pa.string()),
+)
+
+UNDO_TRACKED_FIELDS: tuple[str, ...] = (
+    "review_status",
+    "reconstruction_z_mm",
+    "focus_peak_z_mm",
+    "measurement_valid",
+    "size_reason",
+    "centroid_x_px",
+    "centroid_y_px",
+    "centroid_row_px_from_top",
+    "centroid_x_um",
+    "centroid_y_um",
+    "image_area_px",
+    "image_area_um2",
+    "apparent_equivalent_diameter_um",
+    "longest_diameter_um",
+    "shortest_diameter_um",
+    "circularity",
+    "focus_score",
+    "focus_prominence",
+    "focus_status",
 )
 
 PARQUET_SCHEMA = pa.schema([(name, arrow_t) for name, _, arrow_t in PARTICLE_COLUMNS])
@@ -256,6 +279,21 @@ class StudioStorage:
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS outer_dark_frac_global DOUBLE")
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS scale_inflation_ratio DOUBLE")
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS axial_tenengrad_prominence DOUBLE")
+            self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS edit_history_json VARCHAR")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS suites (
+                    suite_id VARCHAR PRIMARY KEY,
+                    name VARCHAR NOT NULL,
+                    root_dir VARCHAR NOT NULL,
+                    created_at VARCHAR NOT NULL,
+                    storage_profile VARCHAR NOT NULL DEFAULT 'balanced',
+                    config_json VARCHAR NOT NULL DEFAULT '{}',
+                    job_ids_json VARCHAR NOT NULL DEFAULT '[]',
+                    segments_json VARCHAR NOT NULL DEFAULT '[]'
+                )
+                """
+            )
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tracks (
@@ -594,8 +632,34 @@ class StudioStorage:
             rows = cur.fetchall()
             cols = [desc[0] for desc in cur.description]
 
-        items = [dict(zip(cols, r)) for r in rows]
+        items = [self._decorate_particle_row(dict(zip(cols, r))) for r in rows]
         return {"total": total, "offset": int(offset), "limit": int(limit), "items": items}
+
+    @staticmethod
+    def _parse_edit_history(raw: Any) -> list[dict[str, Any]]:
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(str(raw))
+            return parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+
+    @classmethod
+    def _decorate_particle_row(cls, row: dict[str, Any]) -> dict[str, Any]:
+        hist = cls._parse_edit_history(row.get("edit_history_json"))
+        row["has_undo"] = len(hist) > 0
+        row["undo_depth"] = len(hist)
+        if hist:
+            first = hist[0]
+            row["original_z_mm"] = _to_float(first.get("reconstruction_z_mm"))
+            row["original_diameter_um"] = _to_float(first.get("apparent_equivalent_diameter_um"))
+            row["original_valid"] = bool(first.get("measurement_valid", False))
+        else:
+            row["original_z_mm"] = None
+            row["original_diameter_um"] = None
+            row["original_valid"] = None
+        return row
 
     def get_particle(self, job_id: str, frame_index: int, particle_id: int) -> dict[str, Any] | None:
         with self._lock:
@@ -607,7 +671,7 @@ class StudioStorage:
             if row is None:
                 return None
             cols = [desc[0] for desc in cur.description]
-        return dict(zip(cols, row))
+        return self._decorate_particle_row(dict(zip(cols, row)))
 
     def query_point_cloud(
         self,
@@ -680,6 +744,85 @@ class StudioStorage:
         }
 
     # ---------------------------------------- Review, Manual ROI & Tracking --
+    def _refresh_frame_and_job_aggregates_locked(self, job_id: str, frame_index: int) -> dict[str, Any]:
+        """Recompute both `frames` row metrics and `jobs` summary metrics inside `self._lock`."""
+        frow = self._conn.execute(
+            """
+            SELECT
+                COUNT(*)::INTEGER AS total_count,
+                SUM(CASE WHEN measurement_valid AND apparent_equivalent_diameter_um IS NOT NULL THEN 1 ELSE 0 END)::INTEGER AS sized_count,
+                QUANTILE_CONT(apparent_equivalent_diameter_um, 0.1) FILTER (WHERE measurement_valid AND apparent_equivalent_diameter_um IS NOT NULL) AS d10,
+                QUANTILE_CONT(apparent_equivalent_diameter_um, 0.5) FILTER (WHERE measurement_valid AND apparent_equivalent_diameter_um IS NOT NULL) AS d50,
+                QUANTILE_CONT(apparent_equivalent_diameter_um, 0.9) FILTER (WHERE measurement_valid AND apparent_equivalent_diameter_um IS NOT NULL) AS d90,
+                AVG(apparent_equivalent_diameter_um) FILTER (WHERE measurement_valid AND apparent_equivalent_diameter_um IS NOT NULL) AS mean_d,
+                MIN(reconstruction_z_mm) FILTER (WHERE reconstruction_z_mm IS NOT NULL) AS min_z,
+                MAX(reconstruction_z_mm) FILTER (WHERE reconstruction_z_mm IS NOT NULL) AS max_z
+            FROM particles
+            WHERE job_id = ? AND frame_index = ? AND COALESCE(review_status, 'unreviewed') != 'deleted'
+            """,
+            [job_id, int(frame_index)],
+        ).fetchone()
+        self._conn.execute(
+            """
+            UPDATE frames SET
+                particle_count = ?, sized_particle_count = ?,
+                d10_um = ?, d50_um = ?, d90_um = ?,
+                mean_diameter_um = ?, min_z_mm = ?, max_z_mm = ?
+            WHERE job_id = ? AND frame_index = ?
+            """,
+            [
+                int(frow[0] or 0),
+                int(frow[1] or 0),
+                _to_float(frow[2]),
+                _to_float(frow[3]),
+                _to_float(frow[4]),
+                _to_float(frow[5]),
+                _to_float(frow[6]),
+                _to_float(frow[7]),
+                job_id,
+                int(frame_index),
+            ],
+        )
+        agg = self.compute_job_aggregate(job_id)
+        self._conn.execute(
+            """
+            UPDATE jobs SET
+                particle_count = ?, sized_particle_count = ?,
+                d10_um = ?, d50_um = ?, d90_um = ?,
+                mean_diameter_um = ?, smd_d32_um = ?
+            WHERE job_id = ?
+            """,
+            [
+                agg["particle_count"], agg["sized_particle_count"],
+                agg["d10_um"], agg["d50_um"], agg["d90_um"],
+                agg["mean_diameter_um"], agg["smd_d32_um"], job_id,
+            ],
+        )
+        return agg
+
+    def sync_job_disk_artifacts(self, job_id: str) -> None:
+        """Keep `particles.parquet` and `particle_measurements.csv` on disk aligned with live DuckDB state."""
+        job = self.get_job(job_id, include_detail=False)
+        if job is None:
+            return
+        out_dir = Path(job["output_dir"])
+        if not out_dir.is_dir():
+            return
+        rows = self.export_active_particles_rows(job_id)
+        pq_path = out_dir / "particles.parquet"
+        if pq_path.is_file() or rows:
+            write_particles_parquet(pq_path, job_id, rows)
+        csv_path = out_dir / "particle_measurements.csv"
+        if csv_path.is_file():
+            import csv as _csv
+            fieldnames = [c for c, _, _ in PARTICLE_COLUMNS if c != "edit_history_json"]
+            tmp = csv_path.with_suffix(".csv.tmp")
+            with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+                writer = _csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(rows)
+            tmp.replace(csv_path)
+
     def set_particle_review(
         self,
         job_id: str,
@@ -696,35 +839,76 @@ class StudioStorage:
             "longest_diameter_um", "shortest_diameter_um", "circularity",
             "focus_score", "focus_prominence", "focus_status",
         }
-        sets = ["review_status = ?"]
-        vals: list[Any] = [review_status]
-        if updates:
-            for k, v in updates.items():
-                if k in allowed_upd:
-                    sets.append(f"{k} = ?")
-                    vals.append(v)
-        vals.extend([job_id, int(frame_index), int(particle_id)])
         with self._lock:
+            cur_row = self.get_particle(job_id, frame_index, particle_id)
+            if cur_row is None:
+                return None, self.compute_job_aggregate(job_id)
+
+            hist = self._parse_edit_history(cur_row.get("edit_history_json"))
+            filtered_updates = {k: v for k, v in (updates or {}).items() if k in allowed_upd}
+            # Push a full snapshot before any measurement refinement OR deletion so the user can always Undo!
+            if filtered_updates or (review_status == "deleted" and cur_row.get("review_status") != "deleted"):
+                snap = {k: cur_row.get(k) for k in UNDO_TRACKED_FIELDS}
+                snap["saved_at"] = utc_now_iso()
+                snap["action"] = "refine" if filtered_updates else "delete"
+                hist.append(snap)
+                if len(hist) > 16:
+                    hist = [hist[0], *hist[-15:]]
+
+            sets = ["review_status = ?", "edit_history_json = ?"]
+            vals: list[Any] = [review_status, json.dumps(hist, ensure_ascii=False) if hist else None]
+            for k, v in filtered_updates.items():
+                sets.append(f"{k} = ?")
+                vals.append(v)
+            vals.extend([job_id, int(frame_index), int(particle_id)])
+
             self._conn.execute(
                 f"UPDATE particles SET {', '.join(sets)} WHERE job_id = ? AND frame_index = ? AND particle_id = ?",
                 vals,
             )
-            agg = self.compute_job_aggregate(job_id)
-            self._conn.execute(
-                """
-                UPDATE jobs SET
-                    particle_count = ?, sized_particle_count = ?,
-                    d10_um = ?, d50_um = ?, d90_um = ?,
-                    mean_diameter_um = ?, smd_d32_um = ?
-                WHERE job_id = ?
-                """,
-                [
-                    agg["particle_count"], agg["sized_particle_count"],
-                    agg["d10_um"], agg["d50_um"], agg["d90_um"],
-                    agg["mean_diameter_um"], agg["smd_d32_um"], job_id,
-                ],
-            )
+            agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
+        self.sync_job_disk_artifacts(job_id)
         return self.get_particle(job_id, frame_index, particle_id), agg
+
+    def undo_particle_edit(
+        self,
+        job_id: str,
+        frame_index: int,
+        particle_id: int,
+        *,
+        to_original: bool = False,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any], bool]:
+        """Revert a particle to its previous snapshot (or original model output when `to_original=True`)."""
+        with self._lock:
+            cur_row = self.get_particle(job_id, frame_index, particle_id)
+            if cur_row is None:
+                return None, self.compute_job_aggregate(job_id), False
+            hist = self._parse_edit_history(cur_row.get("edit_history_json"))
+            if not hist:
+                return cur_row, self.compute_job_aggregate(job_id), False
+
+            if to_original:
+                target_snap = hist[0]
+                remaining: list[dict[str, Any]] = []
+            else:
+                target_snap = hist.pop()
+                remaining = hist
+
+            sets = ["edit_history_json = ?"]
+            vals: list[Any] = [json.dumps(remaining, ensure_ascii=False) if remaining else None]
+            for col in UNDO_TRACKED_FIELDS:
+                if col in target_snap:
+                    sets.append(f"{col} = ?")
+                    vals.append(target_snap[col])
+            vals.extend([job_id, int(frame_index), int(particle_id)])
+
+            self._conn.execute(
+                f"UPDATE particles SET {', '.join(sets)} WHERE job_id = ? AND frame_index = ? AND particle_id = ?",
+                vals,
+            )
+            agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
+        self.sync_job_disk_artifacts(job_id)
+        return self.get_particle(job_id, frame_index, particle_id), agg, True
 
     def insert_manual_particle(self, job_id: str, frame_index: int, record: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         with self._lock:
@@ -744,21 +928,8 @@ class StudioStorage:
                 f"INSERT INTO particles ({', '.join(col_names)}) VALUES ({placeholders})",
                 [norm[c] for c in col_names],
             )
-            agg = self.compute_job_aggregate(job_id)
-            self._conn.execute(
-                """
-                UPDATE jobs SET
-                    particle_count = ?, sized_particle_count = ?,
-                    d10_um = ?, d50_um = ?, d90_um = ?,
-                    mean_diameter_um = ?, smd_d32_um = ?
-                WHERE job_id = ?
-                """,
-                [
-                    agg["particle_count"], agg["sized_particle_count"],
-                    agg["d10_um"], agg["d50_um"], agg["d90_um"],
-                    agg["mean_diameter_um"], agg["smd_d32_um"], job_id,
-                ],
-            )
+            agg = self._refresh_frame_and_job_aggregates_locked(job_id, frame_index)
+        self.sync_job_disk_artifacts(job_id)
         inserted = self.get_particle(job_id, frame_index, new_pid)
         return inserted, agg  # type: ignore[return-value]
 
@@ -841,7 +1012,80 @@ class StudioStorage:
             )
             rows = cur.fetchall()
             cols = [desc[0] for desc in cur.description]
-        return [dict(zip(cols, r)) for r in rows]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(zip(cols, r))
+            d.pop("edit_history_json", None)
+            out.append(d)
+        return out
+
+    # ------------------------------------------------------------ Batch Suites --
+    def create_suite(
+        self,
+        *,
+        suite_id: str,
+        name: str,
+        root_dir: str,
+        storage_profile: str,
+        config: dict[str, Any],
+        job_ids: list[str],
+        segments: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO suites (
+                    suite_id, name, root_dir, created_at, storage_profile,
+                    config_json, job_ids_json, segments_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    suite_id,
+                    name,
+                    root_dir,
+                    now,
+                    storage_profile,
+                    json.dumps(config, ensure_ascii=False),
+                    json.dumps(job_ids, ensure_ascii=False),
+                    json.dumps(segments, ensure_ascii=False),
+                ],
+            )
+        return self.get_suite(suite_id)  # type: ignore[return-value]
+
+    def _row_to_suite(self, cols: list[str], row: tuple[Any, ...]) -> dict[str, Any]:
+        d = dict(zip(cols, row))
+        d["config"] = json.loads(d.pop("config_json", "{}") or "{}")
+        d["job_ids"] = json.loads(d.pop("job_ids_json", "[]") or "[]")
+        d["segments"] = json.loads(d.pop("segments_json", "[]") or "[]")
+        return d
+
+    def get_suite(self, suite_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            cur = self._conn.execute("SELECT * FROM suites WHERE suite_id = ?", [suite_id])
+            row = cur.fetchone()
+            if row is None:
+                return None
+            cols = [desc[0] for desc in cur.description]
+        return self._row_to_suite(cols, row)
+
+    def list_suites(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM suites ORDER BY created_at DESC LIMIT ?",
+                [int(limit)],
+            )
+            rows = cur.fetchall()
+            cols = [desc[0] for desc in cur.description]
+        return [self._row_to_suite(cols, r) for r in rows]
+
+    def delete_suite(self, suite_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("SELECT 1 FROM suites WHERE suite_id = ?", [suite_id])
+            if cur.fetchone() is None:
+                return False
+            self._conn.execute("DELETE FROM suites WHERE suite_id = ?", [suite_id])
+            return True
 
     def compare_batches(
         self,

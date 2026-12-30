@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
-import { Activity, AlertTriangle, Check, CheckCircle2, Crosshair, Loader2, ShieldAlert, Table2, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, Check, CheckCircle2, Crosshair, Loader2, ShieldAlert, Table2, Trash2, Undo2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { FocusCurveResponse, ParticleRecheckResponse, ParticleRecord } from '../api/types';
 
@@ -39,6 +39,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
   const [recheckRes, setRecheckRes] = useState<ParticleRecheckResponse | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [lastDeleted, setLastDeleted] = useState<{ frame_index: number; particle_id: number } | null>(null);
 
   // Clear stale recheck card when switching particle
   useEffect(() => {
@@ -243,9 +244,47 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
         apply_refined_diameter_um: recheckRes.refined_diameter_um,
         apply_refined_circularity: recheckRes.refined_circularity,
       });
-      setActionNotice(`已采纳 0.05 mm 加密复算结果 (z=${recheckRes.refined_z_mm.toFixed(2)} mm)`);
+      setActionNotice(`已采纳 0.05 mm 加密复算结果 (z=${recheckRes.refined_z_mm.toFixed(2)} mm)，不满意可随时点击「撤销修改」恢复原值`);
       onJumpToZ(recheckRes.refined_z_mm);
       onParticlesMutated(res.particle);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUndoEdit = async (toOriginal = false) => {
+    if (!selectedParticle) return;
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      const res = await api.undoParticle(jobId, selectedParticle.frame_index, selectedParticle.particle_id, toOriginal);
+      const rz = res.particle.reconstruction_z_mm;
+      if (rz != null) onJumpToZ(rz);
+      setActionNotice(
+        toOriginal
+          ? `已恢复为最初模型结果 (z=${rz != null ? rz.toFixed(2) : '—'} mm)`
+          : `已撤销上一步加密修改 (z=${rz != null ? rz.toFixed(2) : '—'} mm)`
+      );
+      onParticlesMutated(res.particle);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUndoLastDelete = async () => {
+    if (!lastDeleted) return;
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      const res = await api.undoParticle(jobId, lastDeleted.frame_index, lastDeleted.particle_id, false);
+      setLastDeleted(null);
+      if (res.particle.reconstruction_z_mm != null) onJumpToZ(res.particle.reconstruction_z_mm);
+      setActionNotice(`已撤销删除，恢复颗粒 F${res.particle.frame_index} #${res.particle.particle_id}`);
+      onParticlesMutated(res.particle);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setActionBusy(false);
     }
@@ -264,6 +303,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
       });
       if (status === 'deleted') {
         const nextCand = particles[idx + 1] ?? particles[idx - 1] ?? null;
+        setLastDeleted({ frame_index: selectedParticle.frame_index, particle_id: selectedParticle.particle_id });
         setRecheckRes(null);
         onParticlesMutated(nextCand);
       } else {
@@ -591,6 +631,68 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
                           <span>确认有效</span>
                         </button>
                       </div>
+
+                      {selectedParticle.has_undo && (
+                        <div
+                          className="px-2 py-1.5 text-[11px] border flex items-center justify-between gap-2"
+                          style={{ background: '#F0F6FC', borderColor: '#8DB6DC', color: '#00457C' }}
+                        >
+                          <div className="min-w-0 font-mono-num text-[10px]">
+                            <span className="font-sans font-semibold">已修改 ({selectedParticle.undo_depth ?? 1}次)</span>
+                            {selectedParticle.original_z_mm != null && (
+                              <span className="ml-1.5 text-[#505050]">
+                                原 z={selectedParticle.original_z_mm.toFixed(2)}mm
+                                {selectedParticle.original_diameter_um != null
+                                  ? ` · D=${selectedParticle.original_diameter_um.toFixed(1)}μm`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleUndoEdit(false)}
+                              disabled={actionBusy}
+                              className="ml-btn ml-btn-sm"
+                              style={{ borderColor: '#0072BD', color: '#005A9E', background: '#FFFFFF' }}
+                              title="撤销最近一次加密修改，恢复上一步结果"
+                            >
+                              <Undo2 className="w-3 h-3" /> 撤销修改
+                            </button>
+                            {(selectedParticle.undo_depth ?? 0) > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleUndoEdit(true)}
+                                disabled={actionBusy}
+                                className="ml-btn ml-btn-sm"
+                                title="直接还原为最初模型输出"
+                              >
+                                还原初始
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {lastDeleted && (
+                        <div
+                          className="px-2 py-1 text-[11px] border flex items-center justify-between gap-2"
+                          style={{ background: '#FFF9E8', borderColor: '#E3C36A', color: '#8A5A00' }}
+                        >
+                          <span className="font-mono-num">
+                            已删除 F{lastDeleted.frame_index} #{lastDeleted.particle_id}（统计/3D/导出已同步更新）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleUndoLastDelete}
+                            disabled={actionBusy}
+                            className="ml-btn ml-btn-sm shrink-0"
+                            style={{ borderColor: '#D9822B', background: '#FFFFFF', color: '#8A5A00' }}
+                          >
+                            <Undo2 className="w-3 h-3" /> 撤销删除
+                          </button>
+                        </div>
+                      )}
 
                       {actionNotice && (
                         <div className="px-2 py-1 text-[11px] border" style={{ background: '#E6F4E6', borderColor: '#9CCB8C', color: '#2E6B1F' }}>

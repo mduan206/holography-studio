@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Activity, BarChart3, Box, Cpu, HardDrive, RefreshCw, ScanEye, Settings2, Trash2, X } from 'lucide-react';
+import { Activity, BarChart3, Box, Cpu, HardDrive, Layers, RefreshCw, ScanEye, Settings2, Trash2, X } from 'lucide-react';
 import { getApiBase, setApiBase } from '../api/client';
 import type { TelemetrySnapshot } from '../api/types';
 
-export type MainTab = 'viewer' | 'cloud3d' | 'analytics';
+export type MainTab = 'viewer' | 'cloud3d' | 'analytics' | 'suite';
 
 interface TopBarProps {
   activeTab: MainTab;
@@ -50,6 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'viewer', label: '2D 重建与诊断', icon: <ScanEye className="w-3.5 h-3.5" /> },
     { id: 'cloud3d', label: '3D 颗粒云视窗', icon: <Box className="w-3.5 h-3.5" /> },
     { id: 'analytics', label: '多批次统计出图', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+    { id: 'suite', label: '批量自动化套件', icon: <Layers className="w-3.5 h-3.5" /> },
   ];
 
   const backendLabel = (getApiBase() || window.location.host).replace(/^https?:\/\//, '');

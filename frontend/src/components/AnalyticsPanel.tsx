@@ -3,6 +3,7 @@ import * as echarts from 'echarts';
 import { BarChart3, ChevronDown, Download, FileSpreadsheet, ImageDown, LineChart, RefreshCw, TrendingUp } from 'lucide-react';
 import { api } from '../api/client';
 import type { BatchCompareResponse, JobSummary } from '../api/types';
+import { NumericInput } from './NumericInput';
 
 type PlotMode = 'n_pdf' | 'v_pdf' | 'cdf';
 
@@ -10,18 +11,32 @@ interface AnalyticsPanelProps {
   jobs: JobSummary[];
   compareJobIds: string[];
   onToggleCompare: (jobId: string) => void;
+  minConfidence: number;
+  onMinConfidenceChange: (v: number) => void;
+  refreshTick: number;
 }
 
 /** MATLAB official default colororder (publication-grade on white canvas). */
 const PALETTE = ['#0072BD', '#D95319', '#77AC30', '#7E2F8E', '#EDB120', '#4DBEEE', '#A2142F', '#334155'];
 
-export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJobIds, onToggleCompare }) => {
+export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
+  jobs,
+  compareJobIds,
+  onToggleCompare,
+  minConfidence,
+  onMinConfidenceChange,
+  refreshTick,
+}) => {
   const chartRef = useRef<HTMLDivElement>(null);
   const instRef = useRef<echarts.ECharts | null>(null);
 
   const [plotMode, setPlotMode] = useState<PlotMode>('n_pdf');
   const [binCount, setBinCount] = useState(24);
   const [validOnly, setValidOnly] = useState(true);
+  const [dMinInput, setDMinInput] = useState('');
+  const [dMaxInput, setDMaxInput] = useState('');
+  const [zMinInput, setZMinInput] = useState('');
+  const [zMaxInput, setZMaxInput] = useState('');
   const [data, setData] = useState<BatchCompareResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
@@ -43,6 +58,13 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
   const completedJobs = jobs.filter((j) => j.particle_count > 0);
   const effectiveIds = compareJobIds.length > 0 ? compareJobIds : completedJobs.slice(0, 2).map((j) => j.job_id);
 
+  const parseOptNum = (s: string): number | null => {
+    const t = s.trim();
+    if (!t) return null;
+    const v = Number(t);
+    return Number.isFinite(v) ? v : null;
+  };
+
   const fetchCompare = async () => {
     if (effectiveIds.length === 0) {
       setData(null);
@@ -54,6 +76,11 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
         job_ids: effectiveIds,
         bin_count: binCount,
         valid_only: validOnly,
+        min_confidence: minConfidence > 0 ? minConfidence : null,
+        d_min_um: parseOptNum(dMinInput),
+        d_max_um: parseOptNum(dMaxInput),
+        z_min_mm: parseOptNum(zMinInput),
+        z_max_mm: parseOptNum(zMaxInput),
       });
       setData(res);
     } finally {
@@ -64,7 +91,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
   useEffect(() => {
     fetchCompare();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveIds.join(','), binCount, validOnly]);
+  }, [effectiveIds.join(','), binCount, validOnly, minConfidence, dMinInput, dMaxInput, zMinInput, zMaxInput, refreshTick]);
 
   // Render Publication-Grade White-Background MATLAB ECharts Plot (WYSIWYG with SVG/PNG export)
   useEffect(() => {
@@ -279,12 +306,14 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
     setSaving(true);
     setSaveNotice(null);
     try {
-      const header = ['batch_name', 'optics', 'focus_mode', 'total_particles', 'sized_particles', 'd10_um', 'd50_um', 'd90_um', 'mean_um', 'std_um', 'smd_d32_um', 'min_z_mm', 'max_z_mm'];
+      const header = ['batch_name', 'pipeline', 'optics', 'focus_mode', 'min_confidence', 'total_particles', 'sized_particles', 'd10_um', 'd50_um', 'd90_um', 'mean_um', 'std_um', 'smd_d32_um', 'min_z_mm', 'max_z_mm'];
       const rows = data.batches.map((b) =>
         [
           `"${b.name.replace(/"/g, '""')}"`,
+          b.pipeline,
           b.optics,
           b.focus_mode,
+          minConfidence.toFixed(2),
           b.total_particles,
           b.sized_particles,
           b.d10_um?.toFixed(4) ?? '',
@@ -339,19 +368,20 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
           <div className="ml-group-label">分布曲线</div>
         </div>
 
-        {/* Group 2: Parameters */}
+        {/* Group 2: Parameters & Synchronized Confidence/Range Filter */}
         <div className="ml-group">
           <div className="ml-group-body">
             <div className="ml-stack">
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-[#505050]">分箱 Bins</span>
-                <input
-                  type="number"
+                <NumericInput
                   min={8}
                   max={80}
+                  step={2}
+                  decimals={0}
                   value={binCount}
-                  onChange={(e) => setBinCount(Math.max(8, Math.min(80, Number(e.target.value) || 24)))}
-                  className="ml-input w-14 font-mono-num !h-5 text-right"
+                  onChange={(v) => setBinCount(Math.round(v))}
+                  className="ml-input w-[58px] font-mono-num !h-5 text-right"
                 />
               </div>
               <label className="ml-check text-[11px]">
@@ -359,12 +389,72 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
                 仅定径颗粒
               </label>
             </div>
+
+            <div className="ml-stack pl-2 border-l" style={{ borderColor: 'var(--ml-line)' }}>
+              <div className="flex items-center gap-1.5" title="与 2D 视图和 3D 颗粒云全局联动，实时重算 D10/D50/D90/SMD 与 PDF/CDF">
+                <span className="text-[11px] font-semibold text-[#7E2F8E]">置信度 ≥</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.95}
+                  step={0.02}
+                  value={minConfidence}
+                  onChange={(e) => onMinConfidenceChange(Number(e.target.value))}
+                  className="sci-slider w-20"
+                />
+                <NumericInput
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  decimals={2}
+                  value={minConfidence}
+                  onChange={onMinConfidenceChange}
+                  className="ml-input w-[64px] !h-5 font-mono-num text-right text-[11px]"
+                  title="输入 0.00–1.00（与 2D/3D 全局联动）"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-[#505050]">D(μm)</span>
+                <input
+                  type="number"
+                  placeholder="min"
+                  value={dMinInput}
+                  onChange={(e) => setDMinInput(e.target.value)}
+                  className="ml-input w-[60px] !h-5 font-mono-num text-right text-[11px]"
+                />
+                <span className="text-[#7a7a7a]">~</span>
+                <input
+                  type="number"
+                  placeholder="max"
+                  value={dMaxInput}
+                  onChange={(e) => setDMaxInput(e.target.value)}
+                  className="ml-input w-[60px] !h-5 font-mono-num text-right text-[11px]"
+                />
+                <span className="text-[#505050] ml-1">Z(mm)</span>
+                <input
+                  type="number"
+                  placeholder="min"
+                  value={zMinInput}
+                  onChange={(e) => setZMinInput(e.target.value)}
+                  className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
+                />
+                <span className="text-[#7a7a7a]">~</span>
+                <input
+                  type="number"
+                  placeholder="max"
+                  value={zMaxInput}
+                  onChange={(e) => setZMaxInput(e.target.value)}
+                  className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
+                />
+              </div>
+            </div>
+
             <button onClick={fetchCompare} className="ml-tool-lg">
               <RefreshCw className={`w-5 h-5 text-[#0072BD] ${loading ? 'animate-spin' : ''}`} />
               <span>刷新统计</span>
             </button>
           </div>
-          <div className="ml-group-label">统计参数</div>
+          <div className="ml-group-label">统计筛选（全局置信度联动）</div>
         </div>
 
         {/* Group 3: Publication Export (Dropdown -> Native Explorer Save Dialog) */}
@@ -480,7 +570,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({ jobs, compareJob
           <div className="ml-panel-header">
             <span className="font-semibold">多批次粒径分布图 (MATLAB 论文级白底 · 屏幕与导出完全一致)</span>
             <span className="text-[11px] font-mono-num text-[#505050]">
-              {plotMode.toUpperCase()} · {binCount} bins
+              {plotMode.toUpperCase()} · {binCount} bins · Conf ≥ {minConfidence.toFixed(2)}
+              {dMinInput || dMaxInput ? ` · D[${dMinInput || '0'},${dMaxInput || '∞'}]μm` : ''}
+              {zMinInput || zMaxInput ? ` · Z[${zMinInput || '0'},${zMaxInput || '∞'}]mm` : ''}
             </span>
           </div>
           <div className="p-2 bg-white">

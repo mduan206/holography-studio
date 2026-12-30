@@ -206,6 +206,16 @@ input[type="range"].sci-slider:disabled {
     border-color: var(--ml-blue);
     box-shadow: inset 0 0 0 1px var(--ml-blue);
   }
+  input[type="number"].ml-input {
+    padding: 0 5px;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  input[type="number"].ml-input::-webkit-inner-spin-button,
+  input[type="number"].ml-input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
   .ml-select {
     padding-right: 2px;
     cursor: pointer;

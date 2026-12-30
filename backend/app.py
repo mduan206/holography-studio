@@ -35,16 +35,26 @@ from backend.config import (
     SUPPORTED_SUBSTRATE_MODES,
     ensure_data_dirs,
 )
+from backend.batch_suite import (
+    STORAGE_PROFILE_INFO,
+    compact_job_dir,
+    discover_combustion_segments,
+    get_disk_free_gb,
+    measure_dir_bytes,
+)
 from backend.inference_engine import WARM_REGISTRY
 from backend.job_manager import SingleGPUJobManager, TelemetryHub
 from backend.schemas import (
     BatchCompareRequest,
     BatchCompareResponse,
+    BatchSuiteDiscoverRequest,
+    BatchSuiteSubmitRequest,
     DirectoryBrowseResponse,
     FilePickRequest,
     FilePickResponse,
     FocusCurveResponse,
     FrameSummary,
+    JobCompactRequest,
     JobCreateRequest,
     JobDetail,
     JobSaveDialogRequest,
@@ -53,6 +63,7 @@ from backend.schemas import (
     ParticlePageResponse,
     ParticleRecheckRequest,
     ParticleReviewRequest,
+    ParticleUndoRequest,
     PointCloudResponse,
     SaveContentDialogRequest,
     SaveDialogResponse,
@@ -544,16 +555,26 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 )
             return FileResponse(src)
 
-        file_map = {
-            "all_focus": fdir / "ALL_FOCUS.png",
-            "all_focus_clean": fdir / "ALL_FOCUS_clean.png",
-            "particles": fdir / "particles.png",
-            "substrate_mask": fdir / "substrate_mask.png",
+        candidate_map: dict[str, list[tuple[Path, str]]] = {
+            "all_focus": [
+                (fdir / "ALL_FOCUS.png", "image/png"),
+                (fdir / "ALL_FOCUS_clean.png", "image/png"),
+                (fdir / "ALL_FOCUS_clean.webp", "image/webp"),
+                (fdir / "ALL_FOCUS_clean.jpg", "image/jpeg"),
+            ],
+            "all_focus_clean": [
+                (fdir / "ALL_FOCUS_clean.png", "image/png"),
+                (fdir / "ALL_FOCUS_clean.webp", "image/webp"),
+                (fdir / "ALL_FOCUS_clean.jpg", "image/jpeg"),
+                (fdir / "ALL_FOCUS.png", "image/png"),
+            ],
+            "particles": [(fdir / "particles.png", "image/png")],
+            "substrate_mask": [(fdir / "substrate_mask.png", "image/png")],
         }
-        target = file_map[kind]
-        if not target.is_file():
-            raise HTTPException(status_code=404, detail=f"图像文件不存在：{target.name}")
-        return FileResponse(target, media_type="image/png")
+        for cand_path, media in candidate_map[kind]:
+            if cand_path.is_file():
+                return FileResponse(cand_path, media_type=media)
+        raise HTTPException(status_code=404, detail=f"图像文件不存在：{kind}")
 
     @app.get("/api/jobs/{job_id}/frames/{frame_index}/z-slice")
     def get_z_slice(
@@ -747,6 +768,47 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             job_id, frame_index, particle_id, req.review_status, updates=updates
         )
         return {"particle": updated, "job_aggregate": agg}
+
+    @app.post("/api/jobs/{job_id}/frames/{frame_index}/particles/{particle_id}/undo")
+    def undo_particle(
+        job_id: str,
+        frame_index: int,
+        particle_id: int,
+        req: ParticleUndoRequest | None = None,
+    ) -> dict[str, Any]:
+        if storage.get_particle(job_id, frame_index, particle_id) is None:
+            raise HTTPException(status_code=404, detail=f"粒子不存在：frame={frame_index}, particle_id={particle_id}")
+        to_orig = bool(req.to_original) if req is not None else False
+        restored, agg, did_undo = storage.undo_particle_edit(
+            job_id, frame_index, particle_id, to_original=to_orig
+        )
+        if not did_undo:
+            raise HTTPException(status_code=400, detail="该粒子没有可撤销的修改记录。")
+        return {"particle": restored, "job_aggregate": agg, "undone": True}
+
+    @app.post("/api/jobs/{job_id}/compact")
+    def compact_job(job_id: str, req: JobCompactRequest) -> dict[str, Any]:
+        job = storage.get_job(job_id, include_detail=False)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"任务不存在：{job_id}")
+        if job["status"] in ("running", "paused", "queued"):
+            raise HTTPException(status_code=409, detail="仅支持对已完成或已取消的任务执行存储压缩。")
+        out_dir = Path(job["output_dir"])
+        stats = compact_job_dir(out_dir, req.storage_profile)
+        for fr in storage.list_frames(job_id):
+            fdir = Path(fr["frame_dir"])
+            if fdir.is_dir():
+                diag_p = fdir / "diagnostics.npz"
+                fr["has_diagnostics"] = diag_p.is_file()
+                if not diag_p.is_file():
+                    fr["available_diagnostics"] = []
+                fr["has_all_focus_clean"] = (
+                    (fdir / "ALL_FOCUS_clean.png").is_file()
+                    or (fdir / "ALL_FOCUS_clean.jpg").is_file()
+                    or (fdir / "ALL_FOCUS_clean.webp").is_file()
+                )
+                storage.upsert_frame(fr)
+        return {"job_id": job_id, **stats}
 
     @app.post("/api/jobs/{job_id}/frames/{frame_index}/particles/{particle_id}/recheck")
     def recheck_particle(
@@ -945,9 +1007,267 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         if artifact not in mapping:
             raise HTTPException(status_code=400, detail=f"不支持的导出类型：{artifact}，可选：{list(mapping)}")
         path, media, filename = mapping[artifact]
+        if artifact == "csv":
+            if not path.is_file():
+                _sync_clean_exports_from_db(job_id, dst_csv=path)
+            return FileResponse(path, media_type=media, filename=filename)
+        if artifact == "parquet":
+            if not path.is_file():
+                _sync_clean_exports_from_db(job_id, dst_parquet=path)
+            return FileResponse(path, media_type=media, filename=filename)
         if not path.is_file():
             raise HTTPException(status_code=404, detail=f"产物尚未生成：{path.name}")
         return FileResponse(path, media_type=media, filename=filename)
+
+    # ------------------------------------------ Auto-Batch Combustion Suites --
+    _SHORT_MODEL_LABELS = {
+        "planb_selective_sup": "PlanB-Sel",
+        "planb_nested_sup": "PlanB-Nest",
+        "planb_nested_selfsup": "PlanB-Self",
+        "clean_pod4": "CleanPOD4",
+        "ortho_dual_pga": "OrthoPGA",
+        "holoresnet_v5_phys": "v5Phys",
+    }
+
+    def _hydrate_suite(suite: dict[str, Any]) -> dict[str, Any]:
+        job_ids = suite.get("job_ids") or []
+        jobs_data: list[dict[str, Any]] = []
+        counts = {"queued": 0, "running": 0, "paused": 0, "completed": 0, "cancelled": 0, "failed": 0}
+        total_frames = 0
+        done_frames = 0
+        total_bytes = 0
+        for jid in job_ids:
+            j = storage.get_job(jid, include_detail=False)
+            if j is None:
+                continue
+            st = str(j.get("status", "queued"))
+            if st in counts:
+                counts[st] += 1
+            total_frames += int(j.get("total_frames", 0))
+            done_frames += int(j.get("completed_frames", 0))
+            out_p = Path(j["output_dir"])
+            disk_mb = round(measure_dir_bytes(out_p) / (1024 ** 2), 2) if out_p.is_dir() else 0.0
+            total_bytes += int(disk_mb * (1024 ** 2))
+            j_copy = dict(j)
+            j_copy["disk_mb"] = disk_mb
+            jobs_data.append(j_copy)
+
+        return {
+            **suite,
+            "total_jobs": len(jobs_data),
+            "status_counts": counts,
+            "total_frames": total_frames,
+            "completed_frames": done_frames,
+            "progress_percent": round(100.0 * done_frames / max(1, total_frames), 2),
+            "disk_used_mb": round(total_bytes / (1024 ** 2), 2),
+            "disk_free_gb": get_disk_free_gb(base_dir),
+            "jobs": jobs_data,
+        }
+
+    @app.post("/api/batch-suite/discover")
+    def discover_batch_suite(req: BatchSuiteDiscoverRequest) -> dict[str, Any]:
+        try:
+            return discover_combustion_segments(
+                req.root_dir,
+                calibrations_by_optics=_discover_calibrations(),
+                max_frame_gap=req.max_frame_gap,
+                min_segment_frames=req.min_segment_frames,
+                max_frames_per_segment=req.max_frames_per_segment,
+                sample_mode=req.sample_mode,
+                filename_regex=req.filename_regex,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except re.error as exc:
+            raise HTTPException(status_code=400, detail=f"无效正则表达式：{exc}") from exc
+
+    @app.post("/api/batch-suite/submit", status_code=201)
+    def submit_batch_suite(req: BatchSuiteSubmitRequest) -> dict[str, Any]:
+        import time as _time
+        import uuid as _uuid
+
+        suite_id = f"suite_{_time.strftime('%Y%m%d_%H%M%S')}_{_uuid.uuid4().hex[:6]}"
+        root_name = Path(req.root_dir).name or "batch_suite"
+        suite_name = (req.name or f"{root_name} ({len(req.segments)}段×{len(req.pipelines)}模)").strip()
+
+        # Index existing completed jobs by (name, pipeline) for optional skip-existing reuse
+        existing_completed: dict[tuple[str, str], str] = {}
+        if req.skip_existing:
+            for ej in storage.list_jobs(status="completed", limit=500):
+                existing_completed[(ej["name"], ej["pipeline"])] = ej["job_id"]
+
+        calibs = _discover_calibrations()
+        pairs: list[tuple[str, Any]] = []
+        if req.schedule_order == "by_model":
+            for pipe in req.pipelines:
+                for seg in req.segments:
+                    pairs.append((pipe, seg))
+        else:
+            for seg in req.segments:
+                for pipe in req.pipelines:
+                    pairs.append((pipe, seg))
+
+        created_job_ids: list[str] = []
+        reused_count = 0
+        for pipe, seg in pairs:
+            short_m = _SHORT_MODEL_LABELS.get(pipe, pipe)
+            seg_disp = seg.display_name or f"{seg.condition}/{seg.segment_name}"
+            job_name = f"[{seg_disp}] {short_m}"
+
+            if req.skip_existing and (job_name, pipe) in existing_completed:
+                created_job_ids.append(existing_completed[(job_name, pipe)])
+                reused_count += 1
+                continue
+
+            cal_path = seg.lens_calibration
+            if not cal_path:
+                cal_path = (calibs.get(seg.optics) or [None])[0]
+
+            start_mm = max(0.0, req.v5_z_min_mm) if req.v5_band_mode == "band_5cm" else 0.0
+            stop_mm = (
+                min(100.0, max(req.v5_z_min_mm + 5.0, req.v5_z_max_mm))
+                if req.v5_band_mode == "band_5cm"
+                else (100.0 if req.focus_mode == "particles" and req.complex_physical_focus else 80.0)
+            )
+
+            job_req = JobCreateRequest(
+                name=job_name,
+                pipeline=pipe,
+                optics=seg.optics,
+                lens_calibration=cal_path,
+                images=list(seg.images),
+                substrate_mode=req.substrate_mode,
+                max_particles_per_frame=req.max_particles_per_frame,
+                b5_score_threshold=req.b5_score_threshold,
+                physical_focus={
+                    "mode": req.focus_mode,
+                    "start_mm": start_mm,
+                    "stop_mm": stop_mm,
+                    "coarse_step_mm": 1.0,
+                    "fine_step_mm": 0.1,
+                    "detector_confidence": 0.05,
+                },
+                gpu_device=req.gpu_device,
+                save_diagnostics=req.save_diagnostics,
+                high_fidelity_sizing=req.high_fidelity_sizing,
+                complex_physical_focus=req.complex_physical_focus,
+                morph_contour_sizing=req.morph_contour_sizing,
+                large_particle_soot_review=req.large_particle_soot_review,
+                v5_band_mode=req.v5_band_mode,
+                v5_z_min_mm=req.v5_z_min_mm,
+                v5_z_max_mm=req.v5_z_max_mm,
+                storage_profile=req.storage_profile,
+                tags=[
+                    *req.tags,
+                    f"suite:{suite_id}",
+                    f"cond:{seg.condition}",
+                    f"seg:{seg.segment_name}",
+                    f"model:{pipe}",
+                ],
+            )
+            try:
+                j = job_manager.submit_job(job_req)
+            except (FileNotFoundError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"片段 {seg_disp} ({pipe}) 提交失败：{exc}") from exc
+            created_job_ids.append(j["job_id"])
+
+        suite_row = storage.create_suite(
+            suite_id=suite_id,
+            name=suite_name,
+            root_dir=str(Path(req.root_dir).expanduser().resolve()),
+            storage_profile=req.storage_profile,
+            config=req.model_dump(exclude={"segments"}),
+            job_ids=created_job_ids,
+            segments=[
+                {
+                    "segment_id": s.segment_id,
+                    "condition": s.condition,
+                    "segment_name": s.segment_name,
+                    "display_name": s.display_name or f"{s.condition}/{s.segment_name}",
+                    "optics": s.optics,
+                    "frame_count": len(s.images),
+                }
+                for s in req.segments
+            ],
+        )
+        hydrated = _hydrate_suite(suite_row)
+        hydrated["reused_jobs"] = reused_count
+        return hydrated
+
+    @app.get("/api/batch-suite")
+    def list_batch_suites(limit: int = Query(default=30, ge=1, le=200)) -> list[dict[str, Any]]:
+        return [_hydrate_suite(s) for s in storage.list_suites(limit=limit)]
+
+    @app.get("/api/batch-suite/{suite_id}")
+    def get_batch_suite(suite_id: str) -> dict[str, Any]:
+        s = storage.get_suite(suite_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail=f"套件不存在：{suite_id}")
+        return _hydrate_suite(s)
+
+    @app.post("/api/batch-suite/{suite_id}/cancel")
+    def cancel_batch_suite(suite_id: str) -> dict[str, Any]:
+        s = storage.get_suite(suite_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail=f"套件不存在：{suite_id}")
+        cancelled = 0
+        for jid in s.get("job_ids") or []:
+            j = storage.get_job(jid, include_detail=False)
+            if j and j["status"] in ("queued", "running", "paused"):
+                try:
+                    job_manager.cancel_job(jid)
+                    cancelled += 1
+                except Exception:
+                    pass
+        return {"suite_id": suite_id, "cancelled_jobs": cancelled, "suite": _hydrate_suite(s)}
+
+    @app.post("/api/batch-suite/{suite_id}/compact")
+    def compact_batch_suite(suite_id: str, req: JobCompactRequest) -> dict[str, Any]:
+        s = storage.get_suite(suite_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail=f"套件不存在：{suite_id}")
+        total_freed = 0.0
+        compacted_jobs = 0
+        for jid in s.get("job_ids") or []:
+            j = storage.get_job(jid, include_detail=False)
+            if j and j["status"] in ("completed", "cancelled"):
+                stats = compact_job_dir(Path(j["output_dir"]), req.storage_profile)
+                total_freed += float(stats["freed_mb"])
+                compacted_jobs += 1
+        return {
+            "suite_id": suite_id,
+            "compacted_jobs": compacted_jobs,
+            "freed_mb": round(total_freed, 2),
+            "profile": req.storage_profile,
+            "suite": _hydrate_suite(s),
+        }
+
+    @app.post("/api/batch-suite/{suite_id}/export-summary", response_model=SaveDialogResponse)
+    def export_suite_summary_dialog(suite_id: str, initial_dir: str | None = Query(default=None)) -> dict[str, Any]:
+        s = storage.get_suite(suite_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail=f"套件不存在：{suite_id}")
+        hydrated = _hydrate_suite(s)
+        init_dir = _resolve_save_init_dir(initial_dir)
+        safe_name = re.sub(r'[<>:"/\\|?*]+', "_", str(hydrated["name"])).strip("_") or suite_id
+        chosen = _run_save_dialog("file", init_dir, "保存批量套件总表 (.csv)", f"{safe_name}_summary.csv", "csv")
+        if not chosen:
+            return {"cancelled": True, "saved_path": None, "files_saved": 0}
+        import csv as _csv
+        dst = Path(chosen).resolve()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fields = [
+            "job_id", "name", "status", "pipeline", "optics", "focus_mode",
+            "total_frames", "completed_frames", "particle_count", "sized_particle_count",
+            "d10_um", "d50_um", "d90_um", "mean_diameter_um", "smd_d32_um",
+            "elapsed_seconds", "fps", "disk_mb",
+        ]
+        with dst.open("w", encoding="utf-8-sig", newline="") as f:
+            w = _csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            for j in hydrated["jobs"]:
+                w.writerow(j)
+        return {"cancelled": False, "saved_path": str(dst), "files_saved": 1}
 
     def _run_save_dialog(mode: str, init_dir: Path, title: str, default_name: str = "", ext: str = "") -> str:
         helper_code = (
@@ -1048,7 +1368,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 for fdir in sorted(frames_src.iterdir()):
                     if not fdir.is_dir():
                         continue
-                    for img_name in ("ALL_FOCUS.png", "ALL_FOCUS_clean.png"):
+                    for img_name in ("ALL_FOCUS.png", "ALL_FOCUS_clean.png", "ALL_FOCUS_clean.jpg", "ALL_FOCUS_clean.webp"):
                         s_img = fdir / img_name
                         if s_img.is_file():
                             copy2(s_img, af_dir / f"{fdir.name}_{img_name}")
@@ -1130,6 +1450,13 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         @app.get("/", include_in_schema=False)
         def serve_spa_root():
             return FileResponse(frontend_dist / "index.html")
+
+        @app.get("/app-icon.png", include_in_schema=False)
+        def serve_app_icon():
+            icon_p = frontend_dist / "app-icon.png"
+            if icon_p.is_file():
+                return FileResponse(icon_p, media_type="image/png")
+            raise HTTPException(status_code=404, detail="app-icon.png not found")
 
     return app
 

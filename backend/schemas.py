@@ -77,6 +77,10 @@ class JobCreateRequest(BaseModel):
     )
     v5_z_min_mm: float = Field(default=0.0, ge=0.0, le=95.0, description="v5 band_5cm 模式工作带下界 (mm)")
     v5_z_max_mm: float = Field(default=100.0, ge=5.0, le=100.0, description="v5 band_5cm 模式工作带上界 (mm)")
+    storage_profile: Literal["full", "balanced", "compact"] = Field(
+        default="full",
+        description="存储策略：full (~6.6 MB/帧) / balanced (~1.1 MB/帧，推荐大批量) / compact (~0.22 MB/帧，极致省空间)",
+    )
     notes: str | None = None
     tags: list[str] = Field(default_factory=list)
 
@@ -217,6 +221,11 @@ class ParticleRecord(BaseModel):
     outer_dark_frac_global: float | None = None
     scale_inflation_ratio: float | None = None
     axial_tenengrad_prominence: float | None = None
+    has_undo: bool = False
+    undo_depth: int = 0
+    original_z_mm: float | None = None
+    original_diameter_um: float | None = None
+    original_valid: bool | None = None
 
 
 class ParticlePageResponse(BaseModel):
@@ -368,6 +377,58 @@ class ParticleReviewRequest(BaseModel):
     apply_refined_z_mm: float | None = None
     apply_refined_diameter_um: float | None = None
     apply_refined_circularity: float | None = None
+
+
+class ParticleUndoRequest(BaseModel):
+    to_original: bool = Field(default=False, description="True 直接恢复为最初模型输出，False 仅撤销上一步修改")
+
+
+class JobCompactRequest(BaseModel):
+    storage_profile: Literal["balanced", "compact"] = "balanced"
+
+
+class BatchSuiteDiscoverRequest(BaseModel):
+    root_dir: str
+    max_frame_gap: int = Field(default=2, ge=1, le=500, description="帧序号间隔大于此值时自动拆分为独立燃烧片段")
+    min_segment_frames: int = Field(default=3, ge=1, le=200, description="过滤小于此帧数的零散片段")
+    max_frames_per_segment: int | None = Field(default=None, ge=1, le=2000, description="每段最多截取帧数（留空为全部）")
+    sample_mode: Literal["center", "head", "stride"] = "center"
+    filename_regex: str | None = None
+
+
+class BatchSuiteSegmentInput(BaseModel):
+    segment_id: str
+    condition: str
+    segment_name: str
+    display_name: str | None = None
+    directory: str
+    optics: str = "CF4"
+    lens_calibration: str | None = None
+    images: list[str] = Field(min_length=1)
+
+
+class BatchSuiteSubmitRequest(BaseModel):
+    name: str | None = Field(default=None, description="批量套件名称")
+    root_dir: str
+    segments: list[BatchSuiteSegmentInput] = Field(min_length=1)
+    pipelines: list[str] = Field(min_length=1, description="要批量运行的模型管道列表")
+    focus_mode: Literal["learned", "particles"] = "learned"
+    substrate_mode: str = "auto"
+    max_particles_per_frame: int = Field(default=350, ge=1, le=600)
+    b5_score_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    save_diagnostics: bool = True
+    high_fidelity_sizing: bool = True
+    complex_physical_focus: bool = True
+    morph_contour_sizing: bool = True
+    large_particle_soot_review: bool = True
+    v5_band_mode: Literal["full100", "native", "band_5cm", "stitch_2band"] = "full100"
+    v5_z_min_mm: float = Field(default=0.0, ge=0.0, le=95.0)
+    v5_z_max_mm: float = Field(default=100.0, ge=5.0, le=100.0)
+    storage_profile: Literal["full", "balanced", "compact"] = "balanced"
+    schedule_order: Literal["by_model", "by_segment"] = "by_model"
+    skip_existing: bool = Field(default=True, description="若已有同名且同模型的已完成任务则跳过复用")
+    gpu_device: int = Field(default=0, ge=0)
+    tags: list[str] = Field(default_factory=list)
 
 
 class ParticleRecheckRequest(BaseModel):

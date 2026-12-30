@@ -187,6 +187,62 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify(body) }
     ),
 
+  undoParticle: (jobId: string, frameIndex: number, particleId: number, toOriginal = false) =>
+    reqJson<{ particle: import('./types').ParticleRecord; job_aggregate: Record<string, unknown>; undone: boolean }>(
+      `/api/jobs/${encodeURIComponent(jobId)}/frames/${frameIndex}/particles/${particleId}/undo`,
+      { method: 'POST', body: JSON.stringify({ to_original: toOriginal }) }
+    ),
+
+  compactJob: (jobId: string, storageProfile: 'balanced' | 'compact' = 'balanced') =>
+    reqJson<import('./types').JobCompactResponse>(`/api/jobs/${encodeURIComponent(jobId)}/compact`, {
+      method: 'POST',
+      body: JSON.stringify({ storage_profile: storageProfile }),
+    }),
+
+  discoverBatchSuite: (body: {
+    root_dir: string;
+    max_frame_gap?: number;
+    min_segment_frames?: number;
+    max_frames_per_segment?: number | null;
+    sample_mode?: 'center' | 'head' | 'stride';
+    filename_regex?: string | null;
+  }) =>
+    reqJson<import('./types').BatchSuiteDiscoverResponse>('/api/batch-suite/discover', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  submitBatchSuite: (body: import('./types').BatchSuiteSubmitRequest) =>
+    reqJson<import('./types').BatchSuiteDetail>('/api/batch-suite/submit', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  listBatchSuites: () => reqJson<import('./types').BatchSuiteDetail[]>('/api/batch-suite?limit=50'),
+
+  getBatchSuite: (suiteId: string) =>
+    reqJson<import('./types').BatchSuiteDetail>(`/api/batch-suite/${encodeURIComponent(suiteId)}`),
+
+  cancelBatchSuite: (suiteId: string) =>
+    reqJson<{ suite_id: string; cancelled_jobs: number; suite: import('./types').BatchSuiteDetail }>(
+      `/api/batch-suite/${encodeURIComponent(suiteId)}/cancel`,
+      { method: 'POST' }
+    ),
+
+  compactBatchSuite: (suiteId: string, storageProfile: 'balanced' | 'compact' = 'balanced') =>
+    reqJson<{ suite_id: string; compacted_jobs: number; freed_mb: number; profile: string; suite: import('./types').BatchSuiteDetail }>(
+      `/api/batch-suite/${encodeURIComponent(suiteId)}/compact`,
+      { method: 'POST', body: JSON.stringify({ storage_profile: storageProfile }) }
+    ),
+
+  exportSuiteSummaryDialog: (suiteId: string, initialDir?: string | null) => {
+    const qs = initialDir ? `?initial_dir=${encodeURIComponent(initialDir)}` : '';
+    return reqJson<import('./types').SaveDialogResponse>(
+      `/api/batch-suite/${encodeURIComponent(suiteId)}/export-summary${qs}`,
+      { method: 'POST' }
+    );
+  },
+
   recheckParticle: (
     jobId: string,
     frameIndex: number,

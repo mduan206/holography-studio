@@ -30,6 +30,7 @@ export interface JobCreateRequest {
   v5_band_mode?: 'full100' | 'native' | 'band_5cm' | 'stitch_2band';
   v5_z_min_mm?: number;
   v5_z_max_mm?: number;
+  storage_profile?: 'full' | 'balanced' | 'compact';
   tags?: string[];
 }
 
@@ -142,6 +143,11 @@ export interface ParticleRecord {
   outer_dark_frac_global?: number | null;
   scale_inflation_ratio?: number | null;
   axial_tenengrad_prominence?: number | null;
+  has_undo?: boolean;
+  undo_depth?: number;
+  original_z_mm?: number | null;
+  original_diameter_um?: number | null;
+  original_valid?: boolean | null;
 }
 
 export interface ParticlePageResponse {
@@ -368,4 +374,115 @@ export interface RawDiagResult {
   p50: number;
   p90: number;
   activeFrac: number;
+}
+
+export interface JobCompactResponse {
+  job_id: string;
+  before_mb: number;
+  after_mb: number;
+  freed_mb: number;
+  profile: string;
+}
+
+export interface BatchSuiteSegment {
+  segment_id: string;
+  condition: string;
+  segment_name: string;
+  display_name: string;
+  relative_dir: string;
+  directory: string;
+  optics: string;
+  optics_inferred: boolean;
+  lens_calibration: string | null;
+  frame_count: number;
+  original_frame_count: number;
+  frame_start_num: number | null;
+  frame_end_num: number | null;
+  first_file: string;
+  last_file: string;
+  image_shape: [number, number] | null;
+  image_mode: string | null;
+  images: string[];
+}
+
+export interface StorageProfileMeta {
+  label: string;
+  mb_per_frame: number;
+  description: string;
+}
+
+export interface BatchSuiteDiscoverResponse {
+  root_dir: string;
+  condition_count: number;
+  segment_count: number;
+  total_frames: number;
+  optics_breakdown: Record<string, number>;
+  disk_free_gb: number;
+  estimated_mb_per_model: Record<'full' | 'balanced' | 'compact', number>;
+  storage_profiles: Record<'full' | 'balanced' | 'compact', StorageProfileMeta>;
+  segments: BatchSuiteSegment[];
+}
+
+export interface BatchSuiteSubmitRequest {
+  name?: string;
+  root_dir: string;
+  segments: Array<{
+    segment_id: string;
+    condition: string;
+    segment_name: string;
+    display_name?: string;
+    directory: string;
+    optics: string;
+    lens_calibration?: string | null;
+    images: string[];
+  }>;
+  pipelines: string[];
+  focus_mode: 'learned' | 'particles';
+  substrate_mode: string;
+  max_particles_per_frame: number;
+  b5_score_threshold: number | null;
+  save_diagnostics: boolean;
+  high_fidelity_sizing: boolean;
+  complex_physical_focus: boolean;
+  morph_contour_sizing: boolean;
+  large_particle_soot_review: boolean;
+  v5_band_mode: 'full100' | 'native' | 'band_5cm' | 'stitch_2band';
+  v5_z_min_mm: number;
+  v5_z_max_mm: number;
+  storage_profile: 'full' | 'balanced' | 'compact';
+  schedule_order: 'by_model' | 'by_segment';
+  skip_existing: boolean;
+  gpu_device?: number;
+  tags?: string[];
+}
+
+export interface BatchSuiteJobItem extends JobSummary {
+  disk_mb?: number;
+}
+
+export interface BatchSuiteDetail {
+  suite_id: string;
+  name: string;
+  root_dir: string;
+  created_at: string;
+  storage_profile: 'full' | 'balanced' | 'compact';
+  config: Record<string, unknown>;
+  job_ids: string[];
+  segments: Array<{
+    segment_id: string;
+    condition: string;
+    segment_name: string;
+    display_name: string;
+    optics: string;
+    frame_count: number;
+  }>;
+  total_jobs: number;
+  status_counts: Record<JobStatus, number>;
+  total_frames: number;
+  completed_frames: number;
+  progress_percent: number;
+  disk_used_mb: number;
+  disk_free_gb: number;
+  reused_jobs?: number;
+  jobs: BatchSuiteJobItem[];
 }

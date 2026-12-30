@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { NumericInput } from './NumericInput';
 import type {
   DirectoryBrowseResponse,
   JobCreateRequest,
@@ -122,6 +123,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
   const [largeParticleSootReview, setLargeParticleSootReview] = useState(true);
   const [denseK600Enabled, setDenseK600Enabled] = useState(false);
   const [denseScoreThreshold, setDenseScoreThreshold] = useState(0.2);
+  const [storageProfile, setStorageProfile] = useState<'full' | 'balanced' | 'compact'>('balanced');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saveMenuJobId, setSaveMenuJobId] = useState<string | null>(null);
@@ -362,6 +364,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
         v5_band_mode: v5BandMode,
         v5_z_min_mm: v5ZMin,
         v5_z_max_mm: v5ZMax,
+        storage_profile: storageProfile,
       };
       const created = await api.createJob(req);
       onSelectJob(created.job_id);
@@ -863,14 +866,14 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
                   <span className="truncate">密集场解锁 K=600 (Conf ≥)</span>
                 </label>
                 {denseK600Enabled && (
-                  <input
-                    type="number"
+                  <NumericInput
                     min={0.05}
                     max={0.95}
                     step={0.05}
+                    decimals={2}
                     value={denseScoreThreshold}
-                    onChange={(e) => setDenseScoreThreshold(Number(e.target.value))}
-                    className="ml-input w-14 font-mono-num text-[11px] !h-5 text-right"
+                    onChange={setDenseScoreThreshold}
+                    className="ml-input w-[64px] font-mono-num text-[11px] !h-5 text-right"
                   />
                 )}
               </div>
@@ -888,6 +891,19 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
                 />
                 <span>大颗粒防烟炱物理复查 (LP-SRV v2 · ≥100 μm)</span>
               </label>
+
+              <div>
+                <label className="ml-label">结果存储模式 (大批量省空间)</label>
+                <select
+                  value={storageProfile}
+                  onChange={(e) => setStorageProfile(e.target.value as 'full' | 'balanced' | 'compact')}
+                  className="ml-select w-full text-[11px]"
+                >
+                  <option value="balanced">平衡 (推荐 · ~1.1 MB/帧 · 保留全部诊断热图)</option>
+                  <option value="compact">极致省空间 (~0.22 MB/帧 · 仅关键帧热图)</option>
+                  <option value="full">完整归档 (~6.6 MB/帧 · 含旧版 PNG)</option>
+                </select>
+              </div>
             </div>
 
             {errorMsg && (

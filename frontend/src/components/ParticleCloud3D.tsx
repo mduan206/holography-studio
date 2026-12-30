@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { PointCloudResponse, TrackSummaryItem } from '../api/types';
+import { NumericInput } from './NumericInput';
 
 type ColorBy = 'diameter' | 'confidence' | 'frame' | 'track' | 'speed';
 type BgTheme = 'light' | 'dark';
@@ -22,6 +23,9 @@ type BgTheme = 'light' | 'dark';
 interface ParticleCloud3DProps {
   jobId: string | null;
   totalFrames: number;
+  minConfidence: number;
+  onMinConfidenceChange: (v: number) => void;
+  refreshTick: number;
 }
 
 function turboColor(t: number): [number, number, number] {
@@ -73,7 +77,13 @@ function disposeGroup(group: THREE.Group) {
   }
 }
 
-export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFrames }) => {
+export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({
+  jobId,
+  totalFrames,
+  minConfidence,
+  onMinConfidenceChange,
+  refreshTick,
+}) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const trackChartRef = useRef<HTMLDivElement>(null);
   const trackChartInstRef = useRef<echarts.ECharts | null>(null);
@@ -89,15 +99,17 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
   const [bgTheme, setBgTheme] = useState<BgTheme>('light');
   const [filterBarOpen, setFilterBarOpen] = useState(true);
 
-  // Spatial + Diameter + Confidence interactive range filters
+  // Spatial + Diameter interactive range filters (Confidence is shared globally across 2D/3D/Analytics)
   const [xRange, setXRange] = useState<[number, number]>([0, 10]);
   const [yRange, setYRange] = useState<[number, number]>([0, 10]);
   const [zRange, setZRange] = useState<[number, number]>([0, 100]);
   const [dRange, setDRange] = useState<[number, number]>([0, 500]);
-  const [minConf, setMinConf] = useState<number>(0.0);
+  const minConf = minConfidence;
+  const setMinConf = onMinConfidenceChange;
 
-  // Temporal 3D Tracking state
-  const [fpsHz, setFpsHz] = useState<number>(2000);
+  // Temporal 3D Tracking state (supports high-speed cameras up to 1,000,000 Hz)
+  const [fpsHz, setFpsHz] = useState<number>(10000);
+  const [fpsInput, setFpsInput] = useState<string>('10000');
   const [tracks, setTracks] = useState<TrackSummaryItem[]>([]);
   const [trackingBusy, setTrackingBusy] = useState(false);
   const [showTracks, setShowTracks] = useState(true);
@@ -123,12 +135,15 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
       .then(([pc, tr]) => {
         setCloud(pc);
         setTracks(tr.tracks || []);
-        if (tr.fps_hz) setFpsHz(tr.fps_hz);
+        if (tr.fps_hz) {
+          setFpsHz(tr.fps_hz);
+          setFpsInput(String(Math.round(tr.fps_hz)));
+        }
       })
       .finally(() => setLoading(false));
   };
 
-  // Load 3D point cloud & existing tracks
+  // Load 3D point cloud & existing tracks (auto-refreshes when particles are deleted/added/refined/undone)
   useEffect(() => {
     if (!jobId) {
       setCloud(null);
@@ -137,7 +152,7 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
       return;
     }
     loadCloudAndTracks(jobId, validOnly);
-  }, [jobId, validOnly]);
+  }, [jobId, validOnly, refreshTick]);
 
   // Compute natural data bounds
   const dataBounds = useMemo(() => {
@@ -738,19 +753,65 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
                 <span className="text-[11px] text-[#505050]">帧率</span>
                 <input
                   type="number"
+                  list="holo-fps-presets"
                   min={1}
-                  max={500000}
-                  value={fpsHz}
-                  onChange={(e) => setFpsHz(Math.max(1, Number(e.target.value) || 2000))}
-                  className="ml-input w-16 !h-5 font-mono-num text-right text-[11px]"
-                  title="高速相机采样帧率 (Hz)，用于换算 3D 速度 mm/s 与粒径变化率"
+                  max={1000000}
+                  step={1000}
+                  value={fpsInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setFpsInput(raw);
+                    const n = Number(raw);
+                    if (Number.isFinite(n) && n >= 1) {
+                      setFpsHz(Math.min(1000000, n));
+                    }
+                  }}
+                  onBlur={() => {
+                    const clamped = Math.max(1, Math.min(1000000, Number(fpsInput) || fpsHz || 10000));
+                    setFpsHz(clamped);
+                    setFpsInput(String(clamped));
+                  }}
+                  className="ml-input w-[96px] !h-5 font-mono-num text-right text-[11px]"
+                  title="高速相机采样帧率 (1–1,000,000 Hz，支持万帧/十万帧级)，用于换算 3D 速度 mm/s 与粒径变化率"
                 />
+                <datalist id="holo-fps-presets">
+                  <option value="2000" />
+                  <option value="5000" />
+                  <option value="10000" />
+                  <option value="20000" />
+                  <option value="50000" />
+                  <option value="100000" />
+                  <option value="200000" />
+                </datalist>
                 <span className="text-[10px] font-mono-num text-[#7a7a7a]">Hz</span>
               </div>
-              <label className="ml-check text-[11px]">
-                <input type="checkbox" checked={showTracks} onChange={(e) => setShowTracks(e.target.checked)} />
-                显示 3D 轨迹 ({tracks.length})
-              </label>
+              <div className="flex items-center gap-2">
+                <label className="ml-check text-[11px]">
+                  <input type="checkbox" checked={showTracks} onChange={(e) => setShowTracks(e.target.checked)} />
+                  显示 3D 轨迹 ({tracks.length})
+                </label>
+                <div className="flex items-center gap-0.5 text-[10px]">
+                  {[10000, 20000, 50000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setFpsHz(preset);
+                        setFpsInput(String(preset));
+                      }}
+                      className="px-1 h-4 border font-mono-num cursor-pointer"
+                      style={
+                        fpsHz === preset
+                          ? { background: '#E1EEF9', borderColor: '#0072BD', color: '#00457C' }
+                          : { background: '#FFFFFF', borderColor: '#CCCCCC', color: '#505050' }
+                      }
+                      title={`设为 ${preset.toLocaleString()} Hz`}
+                    >
+                      {preset / 10000}w
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <button onClick={handleComputeTracks} disabled={!jobId || trackingBusy} className="ml-tool-lg">
@@ -794,11 +855,13 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
           {/* Diameter Range (Slider + Numeric inputs) */}
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-[#0072BD]">粒径 D (μm):</span>
-            <input
-              type="number"
+            <NumericInput
+              min={0}
+              step={1}
+              decimals={1}
               value={dRange[0]}
-              onChange={(e) => setDRange([Number(e.target.value) || 0, Math.max(Number(e.target.value) || 0, dRange[1])])}
-              className="ml-input w-14 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setDRange([v, Math.max(v, dRange[1])])}
+              className="ml-input w-[64px] !h-5 font-mono-num text-right text-[11px]"
             />
             <input
               type="range"
@@ -821,11 +884,13 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
               className="sci-slider w-16"
               title="最大粒径"
             />
-            <input
-              type="number"
+            <NumericInput
+              min={0}
+              step={1}
+              decimals={1}
               value={dRange[1]}
-              onChange={(e) => setDRange([Math.min(dRange[0], Number(e.target.value) || 0), Number(e.target.value) || 0])}
-              className="ml-input w-14 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setDRange([Math.min(dRange[0], v), v])}
+              className="ml-input w-[64px] !h-5 font-mono-num text-right text-[11px]"
             />
           </div>
 
@@ -841,14 +906,15 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
               onChange={(e) => setMinConf(Number(e.target.value))}
               className="sci-slider w-20"
             />
-            <input
-              type="number"
+            <NumericInput
               min={0}
               max={1}
               step={0.02}
+              decimals={2}
               value={minConf}
-              onChange={(e) => setMinConf(Math.max(0, Math.min(1, Number(e.target.value) || 0)))}
-              className="ml-input w-14 !h-5 font-mono-num text-right text-[11px]"
+              onChange={setMinConf}
+              className="ml-input w-[64px] !h-5 font-mono-num text-right text-[11px]"
+              title="输入 0.00–1.00（与 2D 及统计页全局联动）"
             />
           </div>
 
@@ -856,54 +922,54 @@ export const ParticleCloud3D: React.FC<ParticleCloud3DProps> = ({ jobId, totalFr
           <div className="flex items-center gap-1.5">
             <span className="font-semibold text-[#262626]">空间 (mm):</span>
             <span className="text-[#0072BD] font-mono-num">X</span>
-            <input
-              type="number"
+            <NumericInput
               step={0.2}
+              decimals={2}
               value={xRange[0]}
-              onChange={(e) => setXRange([Number(e.target.value), xRange[1]])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setXRange([v, xRange[1]])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
             <span>-</span>
-            <input
-              type="number"
+            <NumericInput
               step={0.2}
+              decimals={2}
               value={xRange[1]}
-              onChange={(e) => setXRange([xRange[0], Number(e.target.value)])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setXRange([xRange[0], v])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
 
             <span className="text-[#2E7D32] font-mono-num ml-1">Y</span>
-            <input
-              type="number"
+            <NumericInput
               step={0.2}
+              decimals={2}
               value={yRange[0]}
-              onChange={(e) => setYRange([Number(e.target.value), yRange[1]])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setYRange([v, yRange[1]])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
             <span>-</span>
-            <input
-              type="number"
+            <NumericInput
               step={0.2}
+              decimals={2}
               value={yRange[1]}
-              onChange={(e) => setYRange([yRange[0], Number(e.target.value)])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setYRange([yRange[0], v])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
 
             <span className="text-[#D95319] font-mono-num ml-1">Z</span>
-            <input
-              type="number"
+            <NumericInput
               step={1}
+              decimals={1}
               value={zRange[0]}
-              onChange={(e) => setZRange([Number(e.target.value), zRange[1]])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setZRange([v, zRange[1]])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
             <span>-</span>
-            <input
-              type="number"
+            <NumericInput
               step={1}
+              decimals={1}
               value={zRange[1]}
-              onChange={(e) => setZRange([zRange[0], Number(e.target.value)])}
-              className="ml-input w-12 !h-5 font-mono-num text-right text-[11px]"
+              onChange={(v) => setZRange([zRange[0], v])}
+              className="ml-input w-[58px] !h-5 font-mono-num text-right text-[11px]"
             />
           </div>
 
