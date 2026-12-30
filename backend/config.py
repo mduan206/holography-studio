@@ -52,15 +52,18 @@ DEFAULT_HOST = os.environ.get("HOLORESNET_STUDIO_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("HOLORESNET_STUDIO_PORT", "8765"))
 
 SUPPORTED_PIPELINES = (
-    "ortho_dual_pga",
+    "planb_selective_sup",
+    "planb_nested_sup",
+    "planb_nested_selfsup",
     "clean_pod4",
+    "ortho_dual_pga",
     "holoresnet_v5_phys",
-    "holoresnet_v4_raw_only",
 )
 
 LEGACY_PIPELINE_ALIASES = {
     "holoresnet_v4_dual_pga": "ortho_dual_pga",
     "holoresnet_b5": "clean_pod4",
+    "holoresnet_v4_raw_only": "clean_pod4",
 }
 
 SUPPORTED_OPTICS = ("CF2", "CF3", "CF4", "CF5")

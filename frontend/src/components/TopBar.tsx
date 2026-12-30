@@ -67,7 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="text-[10px] font-mono-num px-1.5 h-4 leading-4 text-white shrink-0"
           style={{ background: 'var(--ml-tab-context)' }}
         >
-          TRAIN-009 · v5 Ortho
+          TRAIN-010 · Plan B
         </span>
       </div>
 

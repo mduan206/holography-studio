@@ -22,6 +22,7 @@ for folder in (
     RESEARCH / "multimag_v4_phys",
     RESEARCH / "multimag_v5_phys",
     RESEARCH / "multimag_v7_ortho",
+    RESEARCH / "multimag_v7_planb",
 ):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
@@ -39,6 +40,9 @@ from v5_features import propagation_residual_v5_gpu, spatial_features_v5_gpu
 from v5_model import MultiMagPhysV5Net, decode_phys_v5, stitch_two_band_detections
 from ortho_bg_methods import build_ortho_phys_s2, estimate_clean_logpod4
 from v5_ortho_model import MultiMagPhysV5OrthoNet
+from diff_asm_v5 import _res4_diff, propagation_residual_v5_diff_gpu
+from phys_subspace_mixer import PhysSubspaceMixer2D, synthesize_bg_fullres
+from subspace_bank import build_subspace_diag_s2, estimate_subspace_bank
 
 B5_WINDOW = 12
 B5_REFERENCE_COUNT = 9
@@ -1026,3 +1030,258 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
         )
         del rb, rv, rp, rc, bg_in, ppv_out, heads
         return cands, attn_np, review_ctx, None
+
+
+TRAIN010_SEED = 20261230
+PLANB_SUBSPACE_EPS = 12.0
+
+
+def _quantize_subspace_bank_outputs(bk: dict, device: torch.device) -> dict:
+    """Exact fp16/u8 quantization round-trip matching `train_train010_planb.py::build_planb_cache`."""
+    return {
+        "mu_log": bk["mu_log"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32),
+        "mode_maps": bk["mode_maps"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32),
+        "energy_ratios": bk["energy_ratios"].detach().to(device=device, dtype=torch.float32),
+        "mov_leak": bk["mov_leak"].detach().to(device=device, dtype=torch.float32),
+        "rel_base": (bk["rel_base"].detach() * 255.0).round().clamp(0.0, 255.0).to(dtype=torch.uint8).to(device=device, dtype=torch.float32) / 255.0,
+        "mad": bk["mad"].detach().to(dtype=torch.float16).to(device=device, dtype=torch.float32),
+        "neff_frac": (bk["neff_frac"].detach() * 255.0).round().clamp(0.0, 255.0).to(dtype=torch.uint8).to(device=device, dtype=torch.float32) / 255.0,
+    }
+
+
+class HoloResNetPlanBDetector(_Train009V5BaseDetector):
+    """TRAIN-010 Plan B: `PhysSubspaceMixer2D` adaptive multi-scale log-subspace + `MultiMagPhysV5Net`."""
+
+    arch_name = "multimag_phys_v5_planb"
+
+    def __init__(
+        self,
+        weights,
+        device,
+        group,
+        magnification,
+        images,
+        context,
+        *,
+        v5_band_mode: str = "full100",
+        v5_z_min_mm: float = 0.0,
+        v5_z_max_mm: float = 100.0,
+    ):
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        arm = str(state.get("arm") or "")
+        mixer_mode = str(state.get("mixer_mode") or "")
+        if (
+            arm not in ("planb_selective_sup", "planb_nested_sup", "planb_nested_selfsup")
+            or mixer_mode not in ("nested_rank", "mode_selective")
+            or state.get("step") != 400
+            or "ema" not in state
+            or "mixer_ema" not in state
+        ):
+            raise ValueError(f"Plan B 需要 TRAIN-010 Step 400 EMA + mixer_ema 权重，收到 arm={arm!r}, mixer_mode={mixer_mode!r}。")
+        self.arm_name = arm
+        self.mixer_mode = mixer_mode
+        self.net = to_fast_v4(
+            MultiMagPhysV5Net(seed=TRAIN010_SEED, use_level2_cross_slot=False), device
+        ).eval()
+        self.net.load_state_dict(state["ema"], strict=True)
+        self.mixer = PhysSubspaceMixer2D(n_modes=6, rank_coarse=4, hidden=24, mode=mixer_mode).to(device).eval()
+        self.mixer.load_state_dict(state["mixer_ema"], strict=True)
+        self._init_common(
+            device, group, magnification, images, context,
+            v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+        )
+
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+        check_stop()
+        rb, rv, rp, rc = spatial_features_v5_gpu(
+            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        )
+        opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
+        zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
+
+        bg_in = {}
+        ppv_out = None
+        bg_dn_np = None
+        alpha_pod_s2_np = None
+        diag_maps = None
+
+        if bg_bundle is not None:
+            tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
+            diag_s2, _daux = build_subspace_diag_s2(
+                tgt_t,
+                bg_bundle["mu_log"],
+                bg_bundle["mode_maps"],
+                bg_bundle["energy_ratios"],
+                bg_bundle["mov_leak"],
+                bg_bundle["mad"],
+                bg_bundle["neff_frac"],
+                eps=PLANB_SUBSPACE_EPS,
+            )
+            w_s2, a_s2, k_eff_s2 = self.mixer(diag_s2, opt)
+            bg_star, rel_star = synthesize_bg_fullres(
+                bg_bundle["mu_log"], bg_bundle["mode_maps"], w_s2, a_s2, bg_bundle["rel_base"], eps=PLANB_SUBSPACE_EPS
+            )
+            r4_d = _res4_diff(tgt_t, bg_star, rel_star).unsqueeze(0)
+            pv, p2, ppo, pcp = propagation_residual_v5_diff_gpu(
+                tgt_t, bg_star, bg_bundle["rel_base"], self.group, self.pitch, self.device,
+                z_min_mm=z_lo, z_max_mm=z_hi, use_checkpoint=False, use_peel=True,
+                alpha_s2_override=a_s2,
+            )
+            ppv_out = pv.unsqueeze(0)
+            bg_in = {
+                "pod_res_4ch": r4_d,
+                "pod_prop_vol_s2": ppv_out,
+                "pod_prop_2d_s2": p2.unsqueeze(0),
+                "pod_prop_poly_s2": ppo.unsqueeze(0),
+                "pod_prop_cpx_s2": pcp.unsqueeze(0),
+            }
+            bg_dn_np = bg_star[:height, :width].detach().cpu().numpy().astype(np.float32)
+            alpha_pod_s2_np = a_s2[0, 0].float().detach().cpu().numpy()
+            diag_maps = {
+                "alpha_pod": (a_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                "k_eff": ((k_eff_s2[0, 0].float() / 6.0).clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+            }
+
+        check_stop()
+        with torch.amp.autocast("cuda", dtype=self.dtype):
+            heads = self.net(
+                rb.unsqueeze(0), rv.unsqueeze(0),
+                raw_poly_s2=rp.unsqueeze(0), raw_cpx_s2=rc.unsqueeze(0),
+                optics=opt, z_range=zr_t, return_aux=False, return_gate_maps=False, **bg_in,
+            )
+
+        fg_s2 = torch.maximum(
+            torch.sigmoid(heads["vote_20"][0, 0].float()).amax(dim=0),
+            torch.sigmoid(heads["3d_20"][0, 0].float()).amax(dim=0),
+        )
+        fg_full = torch.nn.functional.interpolate(
+            fg_s2[None, None], size=padded.shape, mode="bilinear", align_corners=False
+        )[0, 0, :height, :width].clamp(0.0, 1.0)
+        attn_np = fg_full.detach().cpu().numpy().astype(np.float32, copy=False)
+
+        review_ctx = {
+            "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
+            "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
+            "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
+            "alpha_pod_s2": alpha_pod_s2_np,
+            "bg_dn": bg_dn_np,
+            "z_min_mm": float(z_lo),
+            "z_max_mm": float(z_hi),
+        }
+        cands = decode_phys_v5(
+            heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv_out,
+            pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
+            limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
+        )
+        del rb, rv, rp, rc, bg_in, ppv_out, heads
+        return cands, attn_np, review_ctx, diag_maps
+
+    @torch.inference_mode()
+    def predict_with_refs(
+        self,
+        image: np.ndarray,
+        refs_arrays: list[np.ndarray],
+        check_stop,
+        *,
+        candidate_limit=B5_CANDIDATE_BUDGET,
+        refs_paths=(),
+    ):
+        height, width = image.shape
+        if min(height, width) < 32:
+            raise ValueError(f"{self.arm_name} 原图宽、高均须至少 32 px。")
+        pad = ((0, -height % 32), (0, -width % 32))
+        padded = np.pad(image, pad, mode="edge") if any(end for _, end in pad) else image
+        padded_refs = [
+            np.pad(arr, pad, mode="edge") if (padded is not image and arr.shape == image.shape) else arr
+            for arr in refs_arrays
+        ]
+
+        check_stop()
+        previous_tf32 = torch.backends.cuda.matmul.allow_tf32
+        try:
+            torch.backends.cuda.matmul.allow_tf32 = False
+            with torch.cuda.device(self.device):
+                bg_bundle = None
+                bg_status = {}
+                mode = f"{self.arm_name}_raw_only_fallback"
+                if padded_refs:
+                    bk = estimate_subspace_bank(
+                        padded, padded_refs, self.device,
+                        rank_coarse=4, rank_mid=2, k_coarse=31, k_mid=21, eps=PLANB_SUBSPACE_EPS,
+                    )
+                    bg_status = {
+                        "coarse_ok": bool(bk["coarse_ok"]),
+                        "mid_ok": bool(bk["mid_ok"]),
+                        "mixer_mode": self.mixer_mode,
+                        "sup0_frac": round(float(bk["sup0_frac"]), 4),
+                    }
+                    bg_bundle = _quantize_subspace_bank_outputs(bk, self.device)
+                    mode = f"{self.arm_name}_{self.band_mode}"
+
+                self.last_slot_weights_maps = None
+                if self.band_mode == "stitch_2band":
+                    c_lo, attn_lo, ctx_lo, dm_lo = self._run_band(padded, height, width, bg_bundle, 0.0, 55.0, check_stop)
+                    if len(c_lo):
+                        c_lo = c_lo[c_lo[:, 3] < 50.0]
+                    c_hi, attn_hi, ctx_hi, dm_hi = self._run_band(padded, height, width, bg_bundle, 45.0, 100.0, check_stop)
+                    if len(c_hi):
+                        c_hi = c_hi[c_hi[:, 3] >= 50.0]
+                    candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
+                    self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
+                    use_hi = len(c_hi) >= len(c_lo)
+                    self.last_review_context = ctx_hi if use_hi else ctx_lo
+                    self.last_slot_weights_maps = dm_hi if use_hi else dm_lo
+                    used_range = [0.0, 100.0]
+                elif self.band_mode == "band_5cm":
+                    inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
+                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
+                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop
+                    )
+                    if len(candidates):
+                        if keep_hi >= 99.9:
+                            candidates = candidates[candidates[:, 3] >= keep_lo]
+                        else:
+                            candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = dm_maps
+                    used_range = [keep_lo, keep_hi]
+                elif self.band_mode == "native":
+                    z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
+                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
+                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop
+                    )
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = dm_maps
+                    used_range = [z_lo, z_hi]
+                else:
+                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
+                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop
+                    )
+                    self.last_focus_attn_map = attn_np
+                    self.last_review_context = rev_ctx
+                    self.last_slot_weights_maps = dm_maps
+                    used_range = [0.0, 100.0]
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = previous_tf32
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        valid = (
+            np.isfinite(candidates[:, :4]).all(axis=1)
+            & (candidates[:, 2] > -1e8)
+            & ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1)
+        ) if len(candidates) else np.zeros(0, dtype=bool)
+        top = candidates[valid][:candidate_limit] if len(candidates) else np.zeros((0, 4), dtype=np.float32)
+        return top[:, [0, 1, 3, 2]], dict(
+            mode=mode,
+            decoder="decode_phys_v5",
+            architecture=self.arch_name,
+            arm=self.arm_name,
+            mixer_mode=self.mixer_mode,
+            band_mode=self.band_mode,
+            z_range_mm=used_range,
+            references=list(map(str, refs_paths)) if padded_refs else [],
+            background_status=bg_status,
+        )

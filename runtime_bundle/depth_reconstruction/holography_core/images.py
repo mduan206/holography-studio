@@ -39,10 +39,88 @@ def _natural_key(text: str) -> tuple:
     return tuple(int(token) if token.isdigit() else token.lower() for token in re.split(r"(\d+)", text))
 
 
+import re
+
+_BIT_DESC_RE = re.compile(r"\b(10|12|14)\s*[-]?\s*bit\b", re.IGNORECASE)
+
+
+def detect_highbit_full_scale(image: Image.Image, pixels: np.ndarray) -> float:
+    """Resolve the true full-scale ceiling for high-bit-depth (`I;16*` / `I` / `F`) grayscale images.
+
+    Priority order ensures frame-to-frame temporal consistency across 10/12/14/16-bit
+    recordings (including dark frames) while handling untagged 16-bit containers cleanly:
+      1. TIFF tag 258 (`BitsPerSample`) when 8 <= bps < 16 and `max <= (1 << bps) - 1`.
+      2. TIFF tag 281 (`MaxSampleValue`) when 255 <= msv <= 65535 and `max <= msv`.
+      3. TIFF tag 270 (`ImageDescription`) matching `10bit` / `12bit` / `14bit`.
+      4. Untagged container heuristic based on pixel peak (`<=1023 -> 1023`,
+         `<=4095 -> 4095`, `<=16383 -> 16383`, else `65535` i.e. `/ 257`).
+    """
+    pmax = float(pixels.max()) if pixels.size else 0.0
+    if pmax <= 0.0:
+        return 255.0
+
+    tags = getattr(image, "tag_v2", None)
+    if tags is not None:
+        bps_raw = tags.get(258)
+        if bps_raw is not None:
+            try:
+                bps = int(bps_raw[0] if isinstance(bps_raw, (tuple, list)) else bps_raw)
+                if 8 <= bps < 16:
+                    nominal = float((1 << bps) - 1)
+                    if pmax <= nominal:
+                        return nominal
+            except (TypeError, ValueError):
+                pass
+
+        msv_raw = tags.get(281)
+        if msv_raw is not None:
+            try:
+                msv = float(msv_raw[0] if isinstance(msv_raw, (tuple, list)) else msv_raw)
+                if 255.0 <= msv <= 65535.0 and pmax <= msv:
+                    return msv
+            except (TypeError, ValueError):
+                pass
+
+        desc_raw = tags.get(270)
+        if isinstance(desc_raw, (bytes, bytearray)):
+            desc_raw = desc_raw.decode("utf-8", errors="ignore")
+        if isinstance(desc_raw, str):
+            m = _BIT_DESC_RE.search(desc_raw)
+            if m:
+                nominal = float((1 << int(m.group(1))) - 1)
+                if pmax <= nominal:
+                    return nominal
+
+    if not image.mode.startswith("I;16") and pmax <= 255.0:
+        return 255.0
+    if pmax <= 1023.0:
+        return 1023.0
+    if pmax <= 4095.0:
+        return 4095.0
+    if pmax <= 16383.0:
+        return 16383.0
+    return 65535.0
+
+
+def normalize_highbit_grayscale(image: Image.Image, path: str | Path = "") -> np.ndarray:
+    """Scale `I;16*` / `I` / `F` image into unified `[0.0, 255.0]` float32 radiometric range."""
+    pixels = np.asarray(image, dtype=np.float32)
+    if pixels.size == 0:
+        return pixels
+    if not np.isfinite(pixels).all() or float(pixels.min()) < 0.0 or float(pixels.max()) > 65535.0:
+        raise ValueError(f"不支持的灰度范围：{path}")
+    full_scale = detect_highbit_full_scale(image, pixels)
+    if full_scale != 255.0:
+        pixels = pixels * (255.0 / full_scale)
+    return np.clip(pixels, 0.0, 255.0).astype(np.float32, copy=False)
+
+
 def load_grayscale(path: str | Path) -> np.ndarray:
-    """读取为 float32 灰度数组，但不重新缩放原始灰度级。"""
+    """读取为统一 [0, 255] 尺度的 float32 灰度数组（自动兼容 8/10/12/14/16-bit TIFF）。"""
 
     with Image.open(path) as image:
+        if image.mode in ("I", "F") or image.mode.startswith("I;16"):
+            return normalize_highbit_grayscale(image, path)
         array = np.asarray(image)
     if array.ndim == 2:
         return array.astype(np.float32)

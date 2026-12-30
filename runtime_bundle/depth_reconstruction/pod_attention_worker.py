@@ -139,6 +139,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                     B5_PIPELINE, B5_PIPELINES, B5_RELEASE, B5_CANDIDATE_BUDGET, B5_DECODE_LIMIT,
                                     V4_PGA_PIPELINE, V4_RAW_PIPELINE, V4_B5_RELEASE, V5_PHYS_PIPELINE, V5_RELEASE,
                                     ORTHO_PGA_PIPELINE, CLEAN_POD4_PIPELINE, TRAIN009_RELEASE,
+                                    PLANB_PIPELINES, TRAIN010_RELEASE,
                                     b5_score_threshold,
                                     OVERLAP3D_PIPELINES, OVERLAP3D_RELEASE,
                                     PHYS_DEFORM_PIPELINE, PHYS_DEFORM_RELEASE,
@@ -175,7 +176,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
     b5_v5_phys = hybrid and pipeline == V5_PHYS_PIPELINE and not plate_focus
     b5_ortho_pga = hybrid and pipeline == ORTHO_PGA_PIPELINE and not plate_focus
     b5_clean_pod4 = hybrid and pipeline == CLEAN_POD4_PIPELINE and not plate_focus
-    b5_v5_family = b5_v5_phys or b5_ortho_pga or b5_clean_pod4
+    b5_planb = hybrid and pipeline in PLANB_PIPELINES and not plate_focus
+    b5_v5_family = b5_v5_phys or b5_ortho_pga or b5_clean_pod4 or b5_planb
     b5 = hybrid and pipeline in B5_PIPELINES and not plate_focus
     b5_threshold = b5_score_threshold(job.get("b5_score_threshold")) if b5 else None
     overlap3d = hybrid and pipeline in OVERLAP3D_PIPELINES and not plate_focus
@@ -286,11 +288,13 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
         from holoresnet_b5 import (
             B5_REFERENCE_COUNT, B5_WINDOW, HoloResNetB5Detector,
             HoloResNetCleanPod4Detector, HoloResNetOrthoDualPGADetector,
+            HoloResNetPlanBDetector,
             HoloResNetV4DualPGADetector, HoloResNetV4RawDetector, HoloResNetV5PhysDetector,
         )
 
         if b5_v5_family:
             v5_cls = (
+                HoloResNetPlanBDetector if b5_planb else
                 HoloResNetOrthoDualPGADetector if b5_ortho_pga else
                 HoloResNetCleanPod4Detector if b5_clean_pod4 else
                 HoloResNetV5PhysDetector
@@ -490,7 +494,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                              radial_template_diameter_step_um=5.),
                             diameter_method="SizeNet_on_96px_reconstruction")
         elif direct_model_depth:
-            focus_method = ("direct_ortho_dual_pga_3d_depth" if b5_ortho_pga else
+            focus_method = (f"direct_{pipeline}_3d_depth" if b5_planb else
+                            "direct_ortho_dual_pga_3d_depth" if b5_ortho_pga else
                             "direct_clean_pod4_3d_depth" if b5_clean_pod4 else
                             "direct_holoresnet_v5_phys_3d_depth" if b5_v5_phys else
                             "direct_holoresnet_v4_dual_pga_3d_depth" if b5_v4_dual else
@@ -516,17 +521,19 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             if not physical_focus:
                 manifest["coarse_model"] = pipeline
         elif b5:
-            b5_key = ("ortho_dual_pga" if b5_ortho_pga else
+            b5_key = (pipeline if b5_planb else
+                      "ortho_dual_pga" if b5_ortho_pga else
                       "clean_pod4" if b5_clean_pod4 else
                       "holoresnet_v5_phys" if b5_v5_phys else
                       "holoresnet_v4_dual_pga" if b5_v4_dual else
                       "holoresnet_v4_raw_only" if b5_v4_raw else
                       "holoresnet_b5")
             b5_info = dict(
-                release=(TRAIN009_RELEASE if (b5_ortho_pga or b5_clean_pod4) else
+                release=(TRAIN010_RELEASE if (b5_planb or b5_ortho_pga or b5_clean_pod4) else
                          V5_RELEASE if b5_v5_phys else
                          V4_B5_RELEASE if (b5_v4_dual or b5_v4_raw) else B5_RELEASE),
-                checkpoint=("v5_ortho_dual_pga_step400_ema" if b5_ortho_pga else
+                checkpoint=(f"v5_{pipeline}_step400_ema" if b5_planb else
+                            "v5_ortho_dual_pga_step400_ema" if b5_ortho_pga else
                             "v5_clean_pod4_step400_ema" if b5_clean_pod4 else
                             "v5_phys_step100_ema" if b5_v5_phys else
                             "v4_dual_pga_step400_ema" if b5_v4_dual else
@@ -540,7 +547,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                 candidate_budget=cap if b5_threshold is None else None,
                 score_threshold=b5_threshold,
                 decoder_limit=B5_DECODE_LIMIT,
-                background=("ortho_3slot_naive_static_clean_logpod4_simplex_pga" if b5_ortho_pga else
+                background=(f"planb_phys_subspace_mixer_{pipeline}" if b5_planb else
+                            "ortho_3slot_naive_static_clean_logpod4_simplex_pga" if b5_ortho_pga else
                             "clean_logpod4_single_slot" if b5_clean_pod4 else
                             "b4_logband_rank6_pod_and_learnable_phys_slot_attn" if b5_v5_phys else
                             "protected_rank4_pod_and_learnable_phys_slot_attn" if b5_v4_dual else
@@ -574,7 +582,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             manifest["local_focus"]["coordinate"] = "actual_object_grid" if physical_focus or b5 else "inference_reference_grid"
             manifest.update(release=(PHYS_DEFORM_RELEASE if phys_deform else
                                      OVERLAP3D_RELEASE if overlap3d else
-                                     TRAIN009_RELEASE if (b5_ortho_pga or b5_clean_pod4) else
+                                     TRAIN010_RELEASE if (b5_planb or b5_ortho_pga or b5_clean_pod4) else
                                      V5_RELEASE if b5_v5_phys else
                                      V4_B5_RELEASE if (b5_v4_dual or b5_v4_raw) else
                                      B5_RELEASE if b5 else
@@ -1104,7 +1112,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                 summary.update(candidates_before_mask=candidates_before_mask, candidates_masked=candidates_masked,
                                candidates_before_merge=before_merge, duplicate_boxes_merged=merged)
                 if b5:
-                    b5_key = ("ortho_dual_pga" if b5_ortho_pga else
+                    b5_key = (pipeline if b5_planb else
+                              "ortho_dual_pga" if b5_ortho_pga else
                               "clean_pod4" if b5_clean_pod4 else
                               "holoresnet_v5_phys" if b5_v5_phys else
                               "holoresnet_v4_dual_pga" if b5_v4_dual else
@@ -1198,6 +1207,7 @@ def run_hybrid(job, output, progress, check_stop):
     from hybrid_release import (B5_PIPELINE, B5_RELEASE, V4_PGA_PIPELINE, V4_RAW_PIPELINE, V4_B5_RELEASE,
                                 V5_PHYS_PIPELINE, V5_RELEASE,
                                 ORTHO_PGA_PIPELINE, CLEAN_POD4_PIPELINE, TRAIN009_RELEASE,
+                                PLANB_PIPELINES, TRAIN010_RELEASE,
                                 OVERLAP3D_PIPELINES, OVERLAP3D_RELEASE,
                                 PHYS_DEFORM_PIPELINE, PHYS_DEFORM_RELEASE,
                                 RADIAL_PIPELINE, RADIAL_PIPELINES, RADIAL_SPECS, RELEASE, event_windows,
@@ -1271,7 +1281,7 @@ def run_hybrid(job, output, progress, check_stop):
         release=(PHYS_DEFORM_RELEASE if task != "events" and pipeline == PHYS_DEFORM_PIPELINE and not plate_focus else
                  RADIAL_SPECS[pipeline]["release"] if single_radial else
                  OVERLAP3D_RELEASE if task != "events" and pipeline in OVERLAP3D_PIPELINES and not plate_focus else
-                 TRAIN009_RELEASE if task != "events" and pipeline in (ORTHO_PGA_PIPELINE, CLEAN_POD4_PIPELINE) and not plate_focus else
+                 TRAIN010_RELEASE if task != "events" and pipeline in (*PLANB_PIPELINES, ORTHO_PGA_PIPELINE, CLEAN_POD4_PIPELINE) and not plate_focus else
                  V4_B5_RELEASE if task != "events" and pipeline in (V4_PGA_PIPELINE, V4_RAW_PIPELINE) and not plate_focus else
                  V5_RELEASE if task != "events" and pipeline == V5_PHYS_PIPELINE and not plate_focus else
                  B5_RELEASE if task != "events" and pipeline == B5_PIPELINE and not plate_focus else RELEASE),

@@ -43,6 +43,7 @@ class WarmModelRegistry:
             "alpha_static": None,
             "alpha_pod": None,
             "focus_attn": None,
+            "k_eff": None,
             "w_raw": None,
             "w_static": None,
             "w_pod": None,
@@ -153,6 +154,7 @@ class WarmModelRegistry:
         OrigV5Phys = getattr(hb5, "HoloResNetV5PhysDetector", None)
         OrigOrthoPGA = getattr(hb5, "HoloResNetOrthoDualPGADetector", None)
         OrigCleanPod4 = getattr(hb5, "HoloResNetCleanPod4Detector", None)
+        OrigPlanB = getattr(hb5, "HoloResNetPlanBDetector", None)
 
         def _make_gate_hook(slot_name: str):
             def _hook(_mod, _inp, output):
@@ -424,6 +426,77 @@ class WarmModelRegistry:
                     return out
 
             hb5.HoloResNetCleanPod4Detector = WarmCleanPod4Detector
+
+        if OrigPlanB is not None:
+            class WarmPlanBDetector(OrigPlanB):
+                def __init__(
+                    self,
+                    weights,
+                    device,
+                    group,
+                    magnification,
+                    images,
+                    context,
+                    *,
+                    v5_band_mode: str = "full100",
+                    v5_z_min_mm: float = 0.0,
+                    v5_z_max_mm: float = 100.0,
+                ):
+                    key = ("planb", str(Path(weights).resolve()), str(device))
+
+                    def _load():
+                        state = torch.load(weights, map_location="cpu", weights_only=True)
+                        arm = str(state.get("arm") or "")
+                        mixer_mode = str(state.get("mixer_mode") or "")
+                        if (
+                            arm not in ("planb_selective_sup", "planb_nested_sup", "planb_nested_selfsup")
+                            or mixer_mode not in ("nested_rank", "mode_selective")
+                            or state.get("step") != 400
+                            or "ema" not in state
+                            or "mixer_ema" not in state
+                        ):
+                            raise ValueError(f"Plan B 需要 TRAIN-010 Step 400 EMA + mixer_ema 权重，收到 arm={arm!r}")
+                        net = hb5.to_fast_v4(
+                            hb5.MultiMagPhysV5Net(seed=hb5.TRAIN010_SEED, use_level2_cross_slot=False), device
+                        ).eval()
+                        net.load_state_dict(state["ema"], strict=True)
+                        mixer = hb5.PhysSubspaceMixer2D(
+                            n_modes=6, rank_coarse=4, hidden=24, mode=mixer_mode
+                        ).to(device).eval()
+                        mixer.load_state_dict(state["mixer_ema"], strict=True)
+                        return net, {
+                            "mixer": mixer,
+                            "arm": arm,
+                            "mixer_mode": mixer_mode,
+                            "seed": hb5.TRAIN010_SEED,
+                            "step": state.get("step", 400),
+                        }
+
+                    self.net, meta = registry._get_or_load_net(key, _load)
+                    self.mixer = meta["mixer"]
+                    self.arm_name = meta["arm"]
+                    self.mixer_mode = meta["mixer_mode"]
+                    self._init_common(
+                        device, group, magnification, images, context,
+                        v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                    )
+                    self.references = StudioReferenceSelector(images, context)
+
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                    from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+                    FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
+                    FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
+                    registry.clear_latest_diagnostics()
+                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    if self.last_focus_attn_map is not None:
+                        arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
+                        registry._latest_diag["focus_attn"] = arr
+                    if self.last_slot_weights_maps:
+                        for dm_k, dm_arr in self.last_slot_weights_maps.items():
+                            registry._latest_diag[dm_k] = dm_arr
+                    return out
+
+            hb5.HoloResNetPlanBDetector = WarmPlanBDetector
 
 
 WARM_REGISTRY = WarmModelRegistry()

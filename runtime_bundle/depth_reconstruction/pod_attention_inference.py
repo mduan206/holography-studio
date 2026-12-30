@@ -11,6 +11,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from holography_core.images import normalize_highbit_grayscale
 from holography_core.particle_bodies import segment_seeded_body
 from holography_core.particles import _feret_diameters_px
 
@@ -34,12 +35,8 @@ def read_gray(path):
     with Image.open(path) as image:
         if image.mode not in ("I", "F") and not image.mode.startswith("I;16"):
             return np.array(image.convert("L"))
-        pixels = np.asarray(image, dtype=np.float32)
-        if not np.isfinite(pixels).all() or pixels.min() < 0 or pixels.max() > 65535:
-            raise ValueError(f"不支持的灰度范围：{path}")
-        if image.mode.startswith("I;16") or pixels.max() > 255:
-            pixels = pixels / 257
-        return np.rint(pixels).astype(np.uint8)
+        pixels = normalize_highbit_grayscale(image, path)
+        return np.rint(pixels).clip(0, 255).astype(np.uint8)
 
 
 def relative_signal(gray, reference):

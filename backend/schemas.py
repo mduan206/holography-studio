@@ -38,7 +38,7 @@ class AllFocusConfig(BaseModel):
 
 class JobCreateRequest(BaseModel):
     name: str | None = Field(default=None, description="任务显示名称")
-    pipeline: str = Field(default="ortho_dual_pga", description="模型管道")
+    pipeline: str = Field(default="planb_selective_sup", description="模型管道")
     optics: str = Field(default="CF4", description="光学组 (CF2/CF3/CF4/CF5)")
     optical_magnification: float | None = Field(default=None, description="手动覆盖放大倍率；为空则用标定中位数")
     lens_calibration: str | None = Field(default=None, description="lens_calibration.json 绝对路径")

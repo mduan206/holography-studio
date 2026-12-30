@@ -40,16 +40,26 @@ const DEMO_DIR = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4`;
 const DEMO_MASK_REF = String.raw`E:\Lab_data\1104_千眼狼_s15_neo25\1104-5-MgCF4\MgCF4-1400.tiff`;
 
 const PIPELINE_LABELS: Record<string, string> = {
-  ortho_dual_pga: 'Ortho-Dual-PGA（TRAIN-009 推荐 · 正交三槽竞争路由）',
-  clean_pod4: 'Clean-LogPOD4（TRAIN-009 极速 · 无误杀高召回单槽）',
+  planb_selective_sup: 'PlanB-Selective（TRAIN-010 推荐 · 自适应选模子空间/最优2D背景）',
+  planb_nested_sup: 'PlanB-Nested（TRAIN-010 · 连续有效秩 K_eff 子空间）',
+  planb_nested_selfsup: 'PlanB-SelfSup（TRAIN-010 · 零真值自监督子空间）',
+  clean_pod4: 'Clean-LogPOD4（TRAIN-010 新权重 · 粗检测总分第一/极速单槽）',
+  ortho_dual_pga: 'Ortho-Dual-PGA（TRAIN-010 新权重 · 正交三槽/最优轴向精度）',
   holoresnet_v5_phys: 'v5 Phys（TRAIN-007 对照 · 复数脊度+5cm带）',
-  holoresnet_v4_raw_only: 'v4 Raw-Only（纯单帧无参考）',
   // Backward-compatible labels for historical DuckDB job records
   holoresnet_v4_dual_pga: 'v4 Dual-PGA（兼容别名 → Ortho-Dual-PGA）',
   holoresnet_b5: 'B5 Step600（兼容别名 → Clean-LogPOD4）',
+  holoresnet_v4_raw_only: 'v4 Raw-Only（已退役 → Clean-LogPOD4）',
 };
 
-const V5_BAND_PIPELINES = new Set(['ortho_dual_pga', 'clean_pod4', 'holoresnet_v5_phys']);
+const V5_BAND_PIPELINES = new Set([
+  'planb_selective_sup',
+  'planb_nested_sup',
+  'planb_nested_selfsup',
+  'clean_pod4',
+  'ortho_dual_pga',
+  'holoresnet_v5_phys',
+]);
 
 /** Square MATLAB-like status tags: light fill, dark text, 1px border. */
 const STATUS_STYLE: Record<string, { label: string; style: React.CSSProperties }> = {
@@ -96,7 +106,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
   const [browseLoading, setBrowseLoading] = useState(false);
 
   const [jobName, setJobName] = useState('');
-  const [pipeline, setPipeline] = useState('ortho_dual_pga');
+  const [pipeline, setPipeline] = useState('planb_selective_sup');
   const [v5BandMode, setV5BandMode] = useState<'full100' | 'native' | 'band_5cm' | 'stitch_2band'>('full100');
   const [v5ZMin, setV5ZMin] = useState(30);
   const [v5ZMax, setV5ZMax] = useState(80);
@@ -660,7 +670,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
               <div className="pt-1.5">
                 <label className="ml-label">推理模型管道 (Pipeline)</label>
                 <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} className="ml-select w-full">
-                  {(capabilities?.pipelines ?? ['ortho_dual_pga', 'clean_pod4', 'holoresnet_v5_phys', 'holoresnet_v4_raw_only']).map((p) => (
+                  {(capabilities?.pipelines ?? ['planb_selective_sup', 'planb_nested_sup', 'planb_nested_selfsup', 'clean_pod4', 'ortho_dual_pga', 'holoresnet_v5_phys']).map((p) => (
                     <option key={p} value={p}>
                       {PIPELINE_LABELS[p] ?? p}
                     </option>
@@ -671,7 +681,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
               {V5_BAND_PIPELINES.has(pipeline) && (
                 <div className="p-1.5 border bg-[#F5F9FD] space-y-1.5" style={{ borderColor: '#B8D3EA' }}>
                   <div>
-                    <label className="ml-label !text-[#00457C]">v5 / TRAIN-009 深度工作带 (Depth Band)</label>
+                    <label className="ml-label !text-[#00457C]">v5 / TRAIN-010 深度工作带 (Depth Band)</label>
                     <select
                       value={v5BandMode}
                       onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'native' | 'band_5cm' | 'stitch_2band')}
