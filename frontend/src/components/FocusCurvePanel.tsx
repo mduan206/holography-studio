@@ -15,6 +15,49 @@ interface FocusCurvePanelProps {
   onParticlesMutated: (nextSelect?: ParticleRecord | null) => void;
 }
 
+function RoiPreview({ curve, focused = false }: { curve: FocusCurveResponse; focused?: boolean }) {
+  const [x0, y0, x1, y1] = curve.roi_bbox_px;
+  const width = x1 - x0;
+  const height = y1 - y0;
+  const { box_left_px, box_top_px, box_right_px, box_bottom_px } = curve.particle;
+  const left = Math.max(x0, box_left_px);
+  const top = Math.max(y0, box_top_px);
+  const right = Math.min(x1, box_right_px);
+  const bottom = Math.min(y1, box_bottom_px);
+  const hasBox = width > 0 && height > 0 && right > left && bottom > top;
+  const png = focused ? curve.roi_focused_base64_png : curve.roi_raw_base64_png;
+  const label = focused ? '聚焦重建 ROI' : '原始全息 ROI';
+
+  return (
+    <div className="relative aspect-square bg-black border" style={{ borderColor: focused ? '#0072BD' : '#262626' }}>
+      <img
+        src={`data:image/png;base64,${png}`}
+        alt={`${label} · 颗粒 #${curve.particle_id}`}
+        className="absolute inset-0 h-full w-full object-contain"
+        style={{ imageRendering: 'pixelated' }}
+      />
+      {hasBox && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden"
+          style={{ width: `${100 * Math.min(1, width / height)}%`, height: `${100 * Math.min(1, height / width)}%` }}
+        >
+          <div
+            className="absolute border-2 border-[#FFD54F]"
+            style={{
+              left: `${100 * (left - x0) / width}%`,
+              top: `${100 * (top - y0) / height}%`,
+              width: `${100 * (right - left) / width}%`,
+              height: `${100 * (bottom - top) / height}%`,
+              boxShadow: '0 0 0 1px rgb(0 0 0 / 70%)',
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
   jobId,
   frameIndex,
@@ -27,7 +70,9 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
 }) => {
   const chartDivRef = useRef<HTMLDivElement>(null);
   const chartInstRef = useRef<echarts.ECharts | null>(null);
-  const [curve, setCurve] = useState<FocusCurveResponse | null>(null);
+  const [curveResult, setCurve] = useState<FocusCurveResponse | null>(null);
+  const curve = curveResult?.job_id === jobId && curveResult.frame_index === frameIndex
+    && curveResult.particle_id === selectedParticle?.particle_id ? curveResult : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [spanMm, setSpanMm] = useState(6.0);
@@ -550,12 +595,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
                           <span className="font-normal text-[#505050]">z=0</span>
                         </div>
                         <div className="p-1 bg-[#F0F0F0]">
-                          <img
-                            src={`data:image/png;base64,${curve.roi_raw_base64_png}`}
-                            alt="Raw ROI"
-                            className="w-full aspect-square object-contain bg-black border border-[#262626]"
-                            style={{ imageRendering: 'pixelated' }}
-                          />
+                          <RoiPreview curve={curve} />
                         </div>
                       </div>
                       <div className="border bg-white" style={{ borderColor: 'var(--ml-blue)' }}>
@@ -567,12 +607,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
                           <span className="font-normal">z={curve.z_focus_mm.toFixed(2)}mm</span>
                         </div>
                         <div className="p-1 bg-[#F0F0F0]">
-                          <img
-                            src={`data:image/png;base64,${curve.roi_focused_base64_png}`}
-                            alt="Focused ROI"
-                            className="w-full aspect-square object-contain bg-black border border-[#0072BD]"
-                            style={{ imageRendering: 'pixelated' }}
-                          />
+                          <RoiPreview curve={curve} focused />
                         </div>
                       </div>
                     </div>
