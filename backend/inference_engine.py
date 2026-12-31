@@ -669,14 +669,14 @@ def execute_studio_job(
     key_frame_indices = {1, max(1, (total_frames + 1) // 2), max(1, total_frames)}
     from backend.batch_suite import apply_storage_profile_to_frame
 
-    completed_map = {
-        fidx: path for fidx, path in detect_completed_frames(output_dir, all_images).items()
-        if has_checkpoint(fidx) or (path / "focused_particle_measurements.csv").is_file()
-    }
-    for fidx, path in completed_map.items():
-        if not has_checkpoint(fidx):
+    completed_map: dict[int, Path] = {}
+    for fidx, path in detect_completed_frames(output_dir, all_images).items():
+        if has_checkpoint(fidx):
+            completed_map[fidx] = path
+        elif (path / "focused_particle_measurements.csv").is_file():
             fmeta, frows = _parse_frame_dir_record(job_id, fidx, path)
             on_frame_saved(fmeta, frows)
+            completed_map[fidx] = path
     pending_indices = [i for i in range(1, total_frames + 1) if i not in completed_map]
 
     # Case A: All frames already completed (e.g., interrupted right before final summary)

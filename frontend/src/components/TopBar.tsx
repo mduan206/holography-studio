@@ -31,7 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   releasingVram,
 }) => {
   const [showConn, setShowConn] = useState(false);
-  const [urlInput, setUrlInput] = useState(getApiBase() || 'http://127.0.0.1:8765');
+  const [urlInput, setUrlInput] = useState(getApiBase() || window.location.origin);
 
   const vramUsed = telemetry?.vram_reserved_mb ?? 0;
   const vramTotal = telemetry?.vram_total_mb || 24576;
