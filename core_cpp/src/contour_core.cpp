@@ -1022,4 +1022,22 @@ std::vector<ContourResult> batch_contour_metrics_frame_cpp(
     return results;
 }
 
+void gaussian_filter_reflect_f32_pub(const float* src, float* dst, int H, int W, double sigma) {
+    gaussian_filter_reflect_f32(src, dst, H, W, sigma);
+}
+
+ContourResult fourier_4x_subpixel_metrics_pub(
+    const float* plane, int H, int W,
+    int cx, int cy,
+    int offset_x, int offset_y,
+    int full_h, int full_w,
+    double pitch,
+    bool include_bbox,
+    double thr_frac
+) {
+    return fourier_4x_subpixel_metrics_cpp(
+        plane, H, W, cx, cy, offset_x, offset_y, full_h, full_w, pitch, include_bbox, thr_frac
+    );
+}
+
 }  // namespace holo

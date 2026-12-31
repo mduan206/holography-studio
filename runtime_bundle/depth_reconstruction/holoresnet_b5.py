@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from pathlib import Path
 import sys
+import threading
 
 import numpy as np
 import torch
@@ -46,6 +47,162 @@ from subspace_bank import build_subspace_diag_s2, estimate_subspace_bank
 
 B5_WINDOW = 12
 B5_REFERENCE_COUNT = 9
+
+import os
+
+_CUDA_WATERMARK_CACHE: dict[tuple[int, str], int] = {}
+
+
+def _cuda_empty_cache_watermark_bytes(device: torch.device) -> int:
+    """Adaptive PyTorch cache watermark scaled to physical GPU VRAM (supports 6 GB - 80+ GB GPUs)."""
+    override = os.environ.get("HOLORESNET_GPU_VRAM_GIB", "").strip()
+    dev_idx = int(device.index) if device.index is not None else torch.cuda.current_device()
+    key = (dev_idx, override)
+    cached = _CUDA_WATERMARK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    total_bytes = int(torch.cuda.get_device_properties(dev_idx).total_memory)
+    if override:
+        try:
+            ov = float(override)
+            if ov > 0:
+                total_bytes = int(round(ov * (1024 ** 3)))
+        except ValueError:
+            pass
+    total_gib = total_bytes / float(1024 ** 3)
+    if total_gib >= 20.0:
+        wm = 12 * 1024 * 1024 * 1024  # 12 GiB (zero overhead on 24 GB+ GPUs)
+    elif total_gib >= 14.0:
+        wm = int(total_bytes * 0.40)  # ~6.4 GiB on 16 GB GPUs
+    elif total_gib >= 10.0:
+        wm = int(total_bytes * 0.25)  # ~3.0 GiB on 12 GB GPUs
+    else:
+        wm = 0  # <= 8 GB GPUs: immediately release PyTorch cache so CuPy never OOMs
+    _CUDA_WATERMARK_CACHE[key] = wm
+    return wm
+
+
+def _maybe_empty_cuda_cache(device: torch.device) -> None:
+    """Avoid WDDM allocator thrashing on high-VRAM GPUs while protecting 8-12 GB GPUs from CuPy OOM."""
+    if torch.cuda.is_available():
+        try:
+            wm = _cuda_empty_cache_watermark_bytes(device)
+            if wm <= 0 or torch.cuda.memory_reserved(device) > wm:
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+class SharedFrameFeatureCache:
+    """Bit-identical CPU-RAM LRU cache of cross-model shared frame features for multi-model batch suites.
+
+    Shares `spatial_features_v5_gpu` across all 6 v5-family models, `estimate_subspace_bank`
+    across all 3 Plan B models, and `estimate_clean_logpod4` across `clean_pod4` + `ortho_dual_pga`.
+    """
+
+    def __init__(self, max_items: int = 24) -> None:
+        self._max = max(1, int(max_items))
+        self._lock = threading.Lock()
+        self._raw_v5: OrderedDict[tuple, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = OrderedDict()
+        self._subspace_bank: OrderedDict[tuple, tuple[dict[str, torch.Tensor], dict]] = OrderedDict()
+        self._clean_pod4: OrderedDict[tuple, tuple[tuple[torch.Tensor, ...], dict]] = OrderedDict()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._raw_v5.clear()
+            self._subspace_bank.clear()
+            self._clean_pod4.clear()
+
+    def _put(self, store: OrderedDict, key: tuple, val) -> None:
+        with self._lock:
+            store[key] = val
+            store.move_to_end(key)
+            while len(store) > self._max:
+                store.popitem(last=False)
+
+    def _get(self, store: OrderedDict, key: tuple):
+        with self._lock:
+            val = store.get(key)
+            if val is not None:
+                store.move_to_end(key)
+            return val
+
+    def get_raw_v5(
+        self,
+        cache_key: str | None,
+        padded: np.ndarray,
+        pitch: float,
+        device: torch.device,
+        group: str,
+        z_lo: float,
+        z_hi: float,
+    ):
+        if not cache_key:
+            return spatial_features_v5_gpu(padded, pitch, device, group=group, z_min_mm=z_lo, z_max_mm=z_hi)
+        key = (cache_key, padded.shape, round(float(pitch), 6), str(group), round(float(z_lo), 4), round(float(z_hi), 4))
+        hit = self._get(self._raw_v5, key)
+        if hit is not None:
+            return tuple(t.to(device=device, non_blocking=True) for t in hit)
+        rb, rv, rp, rc = spatial_features_v5_gpu(padded, pitch, device, group=group, z_min_mm=z_lo, z_max_mm=z_hi)
+        self._put(self._raw_v5, key, (rb.detach().cpu(), rv.detach().cpu(), rp.detach().cpu(), rc.detach().cpu()))
+        return rb, rv, rp, rc
+
+    def get_subspace_bank(
+        self,
+        cache_key: str | None,
+        refs_key: tuple[str, ...],
+        padded: np.ndarray,
+        padded_refs: list[np.ndarray],
+        device: torch.device,
+        mixer_mode: str,
+    ):
+        if cache_key and refs_key:
+            key = (cache_key, refs_key, padded.shape)
+            hit = self._get(self._subspace_bank, key)
+            if hit is not None:
+                cpu_dict, base_status = hit
+                gpu_dict = {k: v.to(device=device, non_blocking=True) for k, v in cpu_dict.items()}
+                return gpu_dict, {**base_status, "mixer_mode": mixer_mode}
+        bk = estimate_subspace_bank(
+            padded, padded_refs, device,
+            rank_coarse=4, rank_mid=2, k_coarse=31, k_mid=21, eps=PLANB_SUBSPACE_EPS,
+        )
+        base_status = {
+            "coarse_ok": bool(bk["coarse_ok"]),
+            "mid_ok": bool(bk["mid_ok"]),
+            "sup0_frac": round(float(bk["sup0_frac"]), 4),
+        }
+        bg_bundle = _quantize_subspace_bank_outputs(bk, device)
+        if cache_key and refs_key:
+            cpu_dict = {k: v.detach().cpu() for k, v in bg_bundle.items()}
+            self._put(self._subspace_bank, (cache_key, refs_key, padded.shape), (cpu_dict, base_status))
+        return bg_bundle, {**base_status, "mixer_mode": mixer_mode}
+
+    def get_clean_logpod4(
+        self,
+        cache_key: str | None,
+        refs_key: tuple[str, ...],
+        padded: np.ndarray,
+        padded_refs: list[np.ndarray],
+        device: torch.device,
+    ):
+        if cache_key and refs_key:
+            key = (cache_key, refs_key, padded.shape)
+            hit = self._get(self._clean_pod4, key)
+            if hit is not None:
+                cpu_tup, bg_status = hit
+                gpu_tup = tuple(t.to(device=device, non_blocking=True) for t in cpu_tup)
+                return gpu_tup, dict(bg_status)
+        res = estimate_clean_logpod4(padded, padded_refs, device, rank=4, k_lp=31)
+        bg_status = {key: res[key]["status"] for key in ("static", "pod")}
+        bg_bundle = _quantize_clean_logpod4_outputs(res, device)
+        if cache_key and refs_key:
+            cpu_tup = tuple(t.detach().cpu() for t in bg_bundle)
+            self._put(self._clean_pod4, (cache_key, refs_key, padded.shape), (cpu_tup, bg_status))
+        return bg_bundle, bg_status
+
+
+SHARED_FRAME_FEATURE_CACHE = SharedFrameFeatureCache(max_items=24)
 
 
 class B5ReferenceSelector:
@@ -155,8 +312,7 @@ class HoloResNetB5Detector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -260,8 +416,7 @@ class HoloResNetV4Detector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -390,8 +545,7 @@ class HoloResNetV4DualPGADetector:
                                                    pitch_um=self.pitch, limit=B5_DECODE_LIMIT, halo_dedup=True)
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1))
@@ -460,10 +614,10 @@ class HoloResNetV5PhysDetector:
         self.last_focus_attn_map = None
         self.last_review_context = None
 
-    def _run_band(self, padded, height, width, arms_unpacked, mad_t, neff_t, z_lo, z_hi, check_stop):
+    def _run_band(self, padded, height, width, arms_unpacked, mad_t, neff_t, z_lo, z_hi, check_stop, *, cache_key=None):
         check_stop()
-        rb, rv, rp, rc = spatial_features_v5_gpu(
-            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        rb, rv, rp, rc = SHARED_FRAME_FEATURE_CACHE.get_raw_v5(
+            cache_key, padded, self.pitch, self.device, self.group, z_lo, z_hi
         )
         opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
         zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
@@ -577,14 +731,15 @@ class HoloResNetV5PhysDetector:
                     neff_t = neff_u8.to(device=self.device, dtype=torch.float32) / 255.0
                     mode = f"v5_b4_logband_{self.band_mode}"
 
+                path_key = str(Path(path).resolve()) if path is not None else None
                 if self.band_mode == "stitch_2band":
                     c_lo, attn_lo, ctx_lo = self._run_band(
-                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 55.0, check_stop
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 55.0, check_stop, cache_key=path_key
                     )
                     if len(c_lo):
                         c_lo = c_lo[c_lo[:, 3] < 50.0]
                     c_hi, attn_hi, ctx_hi = self._run_band(
-                        padded, height, width, arms_unpacked, mad_t, neff_t, 45.0, 100.0, check_stop
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 45.0, 100.0, check_stop, cache_key=path_key
                     )
                     if len(c_hi):
                         c_hi = c_hi[c_hi[:, 3] >= 50.0]
@@ -600,7 +755,7 @@ class HoloResNetV5PhysDetector:
                 elif self.band_mode == "band_5cm":
                     inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
                     candidates, attn_np, rev_ctx = self._run_band(
-                        padded, height, width, arms_unpacked, mad_t, neff_t, inf_lo, inf_hi, check_stop
+                        padded, height, width, arms_unpacked, mad_t, neff_t, inf_lo, inf_hi, check_stop, cache_key=path_key
                     )
                     if len(candidates):
                         if keep_hi >= 99.9:
@@ -612,15 +767,14 @@ class HoloResNetV5PhysDetector:
                     used_range = [keep_lo, keep_hi]
                 else:
                     candidates, attn_np, rev_ctx = self._run_band(
-                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 100.0, check_stop
+                        padded, height, width, arms_unpacked, mad_t, neff_t, 0.0, 100.0, check_stop, cache_key=path_key
                     )
                     self.last_focus_attn_map = attn_np
                     self.last_review_context = rev_ctx
                     used_range = [0.0, 100.0]
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (np.isfinite(candidates[:, :4]).all(axis=1) & (candidates[:, 2] > -1e8) &
                  ((candidates[:, :2] >= 0) & (candidates[:, :2] < [width, height])).all(axis=1)) if len(candidates) else np.zeros(0, dtype=bool)
@@ -686,7 +840,7 @@ class _Train009V5BaseDetector:
         self.last_review_context = None
         self.last_slot_weights_maps = None
 
-    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
         raise NotImplementedError
 
     @torch.inference_mode()
@@ -698,6 +852,7 @@ class _Train009V5BaseDetector:
         *,
         candidate_limit=B5_CANDIDATE_BUDGET,
         refs_paths=(),
+        cache_key: str | None = None,
     ):
         height, width = image.shape
         if min(height, width) < 32:
@@ -718,18 +873,22 @@ class _Train009V5BaseDetector:
                 bg_status = {}
                 mode = f"{self.arm_name}_raw_only_fallback"
                 if padded_refs:
-                    res = estimate_clean_logpod4(padded, padded_refs, self.device, rank=4, k_lp=31)
-                    bg_status = {key: res[key]["status"] for key in ("static", "pod")}
-                    naive_bg, pod_bg, pod_rel, mad_t, neff_t = _quantize_clean_logpod4_outputs(res, self.device)
-                    bg_bundle = (naive_bg, pod_bg, pod_rel, mad_t, neff_t)
+                    refs_key = tuple(str(Path(p).resolve()) for p in refs_paths) if refs_paths else ()
+                    bg_bundle, bg_status = SHARED_FRAME_FEATURE_CACHE.get_clean_logpod4(
+                        cache_key, refs_key, padded, padded_refs, self.device
+                    )
                     mode = f"{self.arm_name}_{self.band_mode}"
 
                 self.last_slot_weights_maps = None
                 if self.band_mode == "stitch_2band":
-                    c_lo, attn_lo, ctx_lo, sw_lo = self._run_band(padded, height, width, bg_bundle, 0.0, 55.0, check_stop)
+                    c_lo, attn_lo, ctx_lo, sw_lo = self._run_band(
+                        padded, height, width, bg_bundle, 0.0, 55.0, check_stop, cache_key=cache_key
+                    )
                     if len(c_lo):
                         c_lo = c_lo[c_lo[:, 3] < 50.0]
-                    c_hi, attn_hi, ctx_hi, sw_hi = self._run_band(padded, height, width, bg_bundle, 45.0, 100.0, check_stop)
+                    c_hi, attn_hi, ctx_hi, sw_hi = self._run_band(
+                        padded, height, width, bg_bundle, 45.0, 100.0, check_stop, cache_key=cache_key
+                    )
                     if len(c_hi):
                         c_hi = c_hi[c_hi[:, 3] >= 50.0]
                     candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
@@ -745,7 +904,7 @@ class _Train009V5BaseDetector:
                 elif self.band_mode == "band_5cm":
                     inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
                     candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop
+                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop, cache_key=cache_key
                     )
                     if len(candidates):
                         if keep_hi >= 99.9:
@@ -759,7 +918,7 @@ class _Train009V5BaseDetector:
                 elif self.band_mode == "native":
                     z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
                     candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop
+                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop, cache_key=cache_key
                     )
                     self.last_focus_attn_map = attn_np
                     self.last_review_context = rev_ctx
@@ -767,7 +926,7 @@ class _Train009V5BaseDetector:
                     used_range = [z_lo, z_hi]
                 else:
                     candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop
+                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop, cache_key=cache_key
                     )
                     self.last_focus_attn_map = attn_np
                     self.last_review_context = rev_ctx
@@ -775,8 +934,7 @@ class _Train009V5BaseDetector:
                     used_range = [0.0, 100.0]
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (
             np.isfinite(candidates[:, :4]).all(axis=1)
@@ -810,7 +968,9 @@ class _Train009V5BaseDetector:
             except (OSError, ValueError):
                 refs_arrays.clear()
         return self.predict_with_refs(
-            image, refs_arrays, check_stop, candidate_limit=candidate_limit, refs_paths=refs if refs_arrays else ()
+            image, refs_arrays, check_stop, candidate_limit=candidate_limit,
+            refs_paths=refs if refs_arrays else (),
+            cache_key=str(Path(path).resolve()) if path is not None else None,
         )
 
 
@@ -845,10 +1005,10 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
         )
 
-    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
         check_stop()
-        rb, rv, rp, rc = spatial_features_v5_gpu(
-            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        rb, rv, rp, rc = SHARED_FRAME_FEATURE_CACHE.get_raw_v5(
+            cache_key, padded, self.pitch, self.device, self.group, z_lo, z_hi
         )
         opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
         zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
@@ -983,10 +1143,10 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
         )
 
-    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
         check_stop()
-        rb, rv, rp, rc = spatial_features_v5_gpu(
-            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        rb, rv, rp, rc = SHARED_FRAME_FEATURE_CACHE.get_raw_v5(
+            cache_key, padded, self.pitch, self.device, self.group, z_lo, z_hi
         )
         opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
         zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
@@ -1112,10 +1272,10 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
         )
 
-    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop):
+    def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
         check_stop()
-        rb, rv, rp, rc = spatial_features_v5_gpu(
-            padded, self.pitch, self.device, group=self.group, z_min_mm=z_lo, z_max_mm=z_hi
+        rb, rv, rp, rc = SHARED_FRAME_FEATURE_CACHE.get_raw_v5(
+            cache_key, padded, self.pitch, self.device, self.group, z_lo, z_hi
         )
         opt = optics_phys_vector(self.pitch, self.mag, 532.0, device=self.device)
         zr_t = torch.tensor([[float(z_lo), float(z_hi)]], device=self.device, dtype=torch.float32)
@@ -1209,6 +1369,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         *,
         candidate_limit=B5_CANDIDATE_BUDGET,
         refs_paths=(),
+        cache_key: str | None = None,
     ):
         height, width = image.shape
         if min(height, width) < 32:
@@ -1229,25 +1390,22 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                 bg_status = {}
                 mode = f"{self.arm_name}_raw_only_fallback"
                 if padded_refs:
-                    bk = estimate_subspace_bank(
-                        padded, padded_refs, self.device,
-                        rank_coarse=4, rank_mid=2, k_coarse=31, k_mid=21, eps=PLANB_SUBSPACE_EPS,
+                    refs_key = tuple(str(Path(p).resolve()) for p in refs_paths) if refs_paths else ()
+                    bg_bundle, bg_status = SHARED_FRAME_FEATURE_CACHE.get_subspace_bank(
+                        cache_key, refs_key, padded, padded_refs, self.device, self.mixer_mode
                     )
-                    bg_status = {
-                        "coarse_ok": bool(bk["coarse_ok"]),
-                        "mid_ok": bool(bk["mid_ok"]),
-                        "mixer_mode": self.mixer_mode,
-                        "sup0_frac": round(float(bk["sup0_frac"]), 4),
-                    }
-                    bg_bundle = _quantize_subspace_bank_outputs(bk, self.device)
                     mode = f"{self.arm_name}_{self.band_mode}"
 
                 self.last_slot_weights_maps = None
                 if self.band_mode == "stitch_2band":
-                    c_lo, attn_lo, ctx_lo, dm_lo = self._run_band(padded, height, width, bg_bundle, 0.0, 55.0, check_stop)
+                    c_lo, attn_lo, ctx_lo, dm_lo = self._run_band(
+                        padded, height, width, bg_bundle, 0.0, 55.0, check_stop, cache_key=cache_key
+                    )
                     if len(c_lo):
                         c_lo = c_lo[c_lo[:, 3] < 50.0]
-                    c_hi, attn_hi, ctx_hi, dm_hi = self._run_band(padded, height, width, bg_bundle, 45.0, 100.0, check_stop)
+                    c_hi, attn_hi, ctx_hi, dm_hi = self._run_band(
+                        padded, height, width, bg_bundle, 45.0, 100.0, check_stop, cache_key=cache_key
+                    )
                     if len(c_hi):
                         c_hi = c_hi[c_hi[:, 3] >= 50.0]
                     candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
@@ -1263,7 +1421,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                 elif self.band_mode == "band_5cm":
                     inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
                     candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop
+                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop, cache_key=cache_key
                     )
                     if len(candidates):
                         if keep_hi >= 99.9:
@@ -1277,7 +1435,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                 elif self.band_mode == "native":
                     z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
                     candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop
+                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop, cache_key=cache_key
                     )
                     self.last_focus_attn_map = attn_np
                     self.last_review_context = rev_ctx
@@ -1285,7 +1443,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                     used_range = [z_lo, z_hi]
                 else:
                     candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop
+                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop, cache_key=cache_key
                     )
                     self.last_focus_attn_map = attn_np
                     self.last_review_context = rev_ctx
@@ -1293,8 +1451,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                     used_range = [0.0, 100.0]
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            _maybe_empty_cuda_cache(self.device)
 
         valid = (
             np.isfinite(candidates[:, :4]).all(axis=1)

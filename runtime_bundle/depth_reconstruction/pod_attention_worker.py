@@ -423,7 +423,12 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             focus_copies = Path(fusion["copy_folder"]) / f"{output.name}_ALL_FOCUS"
             focus_copies.mkdir(parents=True, exist_ok=False)
     with torch.inference_mode():
-        if combustion_flow and not flow_windows:
+        use_complex_focus = (
+            physical_focus and not use_yolo and b5 and (b5_v4_dual or b5_v4_raw or b5_v5_family)
+            and has_depth_prior and bool(job.get("complex_physical_focus", True))
+        )
+        need_flow_model = not (b5 and ((direct_model_depth and not physical_focus) or use_complex_focus))
+        if combustion_flow and not flow_windows and need_flow_model:
             progress(0, f"正在从 {len(flow_frames)} 张燃烧帧拟合流场 POD")
             flow_model = PodBackground.from_images(
                 flow_frames, device, check_stop, smoothing_px=FLOW_POD_SMOOTHING_PX, max_rank=flow_rank,
@@ -453,10 +458,6 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             candidate_cap=None if legacy or b5_threshold is not None else cap,
             previous_images=[str(p) if p else None for p in previous_images] if not legacy else None,
             measurement_signal="raw_relative_signal_at_selected_depth",
-        )
-        use_complex_focus = (
-            physical_focus and not use_yolo and b5 and (b5_v4_dual or b5_v4_raw or b5_v5_family)
-            and has_depth_prior and bool(job.get("complex_physical_focus", True))
         )
         if physical_focus:
             manifest.update(coarse_model="shared_angular_spectrum_scan", physical_focus=scan,
@@ -646,7 +647,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                     for index, paths in flow_windows.items()
                 ]
             else:
-                manifest["combustion_flow_pod"]["rank"] = len(flow_model.modes)
+                manifest["combustion_flow_pod"]["rank"] = len(flow_model.modes) if flow_model is not None else 0
             if neural_flow is not None:
                 flame_weight_dir.mkdir()
                 manifest["combustion_flow_pod"].update(
@@ -716,7 +717,9 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             check_stop()
             pct = 100 * (index - 1) / len(images)
             prefix = f"帧 {index}/{len(images)}"
-            if index in flow_windows:
+            storage_profile = str(job.get("storage_profile", "full") or "full")
+            skip_legacy_overlays = bool(hybrid and storage_profile in ("balanced", "compact") and not focus_copies)
+            if index in flow_windows and need_flow_model:
                 paths = flow_windows[index]
                 if neural_flow is not None:
                     progress(pct, f"{prefix} · 当前燃烧帧拟合 {flow_rank} 阶火焰 POD")
@@ -758,7 +761,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                   indices[:, 0].clip(0, gray.shape[1] - 1)]
                 return signal, result[~inside]
 
-            if not legacy:
+            if not legacy and not (b5 and skip_legacy_overlays):
                 previous = prior_gray if previous_path == prior_path else None
                 if previous_path is not None and previous is None:
                     try:
@@ -1020,8 +1023,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                 else:
                     contours = measure_contours(sizing_signal, boxes, reconstruction_depths, group, device, check_stop,
                                                 adaptive=not legacy, include_bbox=hybrid, pitch_um=pitch)
-            overlay = Image.fromarray(gray).convert("RGB")
-            draw = ImageDraw.Draw(overlay)
+            overlay = None if skip_legacy_overlays else Image.fromarray(gray).convert("RGB")
+            draw = None if overlay is None else ImageDraw.Draw(overlay)
             records = []
             for i, (box, center, contour) in enumerate(zip(detected, box_centers(boxes), contours, strict=True)):
                 coordinates = list(map(float, box[:4]))
@@ -1076,7 +1079,7 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                   apparent_equivalent_diameter_um=measured if valid_size else None,
                                   model_equivalent_diameter_um=measured if valid_size else None,
                                   contour_equivalent_diameter_um=contour_size, contour_valid=contour is not None)
-                if not hybrid:
+                if not hybrid and draw is not None:
                     draw.rectangle(coordinates, outline="#71aaff" if sources[i].startswith(("temporal", "difference"))
                                    else "#32ebbc" if record["measurement_valid"] else "#ffb66c", width=1)
                 records.append(record)
@@ -1117,12 +1120,13 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                                         2*np.sqrt(record.get("image_area_px", 0)/np.pi),
                                                         record.get("centroid_x_px", np.nan), record.get("centroid_y_px", np.nan),
                                                         reconstruction_magnification=magnification))
-                draw_particle_boxes(overlay, records)
+                if overlay is not None:
+                    draw_particle_boxes(overlay, records)
             events = tracker.update(records, aligned, gray, previous_path is not None and previous_path == prior_path) if tracker else []
             event_results.extend(dict(frame_index=index, source_image=str(image), **r) for r in events)
             if hybrid_events is not None:
                 events = hybrid_events.get(index, [])
-                if events:
+                if events and overlay is not None:
                     from hybrid_events import draw_events
                     draw_events(overlay, events)
             prior_path, prior_gray = image, gray
@@ -1195,12 +1199,14 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                     summary["all_focus"] = export_all_focus(pending, image, records, magnification, gpu,
                                                            fusion["direction"], check_stop,
                                                            reconstructor=physical_reconstructor,
-                                                           unified_depth=board_z)
+                                                           unified_depth=board_z,
+                                                           storage_profile=("full" if focus_copies else storage_profile))
                     if extra:
                         summary["all_focus"]["extra_file"] = str(extra)
                 write_json(pending / "summary.json", summary)
-                overlay.save(pending / "particles.png")
-                if aligned is not None:
+                if overlay is not None:
+                    overlay.save(pending / "particles.png")
+                if aligned is not None and not skip_legacy_overlays:
                     delta = np.clip(128. + 2 * (aligned.astype(np.float32) - gray), 0, 255).astype(np.uint8)
                     Image.fromarray(delta).save(pending / "signed_difference.png")
                 if tracker:

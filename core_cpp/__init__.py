@@ -14,11 +14,14 @@ def _attach_circularity(rec: dict | None) -> dict | None:
         return None
     mask = rec.pop("_mask", None)
     is_sub = rec.pop("_is_subpixel", False)
+    scale_factor = rec.pop("_scale_factor", None)
     if mask is not None:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         if contours:
             perimeter = cv2.arcLength(max(contours, key=cv2.contourArea), True)
-            if is_sub:
+            if scale_factor is not None:
+                perimeter /= float(scale_factor)
+            elif is_sub:
                 perimeter /= 4.0
             area_px = rec["apparent_area_px"]
             rec["circularity"] = min(1.0, 4.0 * math.pi * area_px / (perimeter ** 2)) if perimeter > 0 else None
@@ -130,3 +133,27 @@ def batch_contour_metrics_varpatches(
     if include_bbox:
         results = [_attach_circularity(r) for r in results]
     return results
+
+
+def batch_complex_morph_sizing(
+    items: list,
+    shape: tuple[int, int],
+    pitch: float,
+    *,
+    include_bbox: bool = True,
+    review_trigger_um: float = 100.0,
+):
+    """32-thread C++17+OpenMP batch ALGO-005 S3 v2 complex morphological sizing."""
+    if not items:
+        return [], []
+    results, fallback_idx = _core.batch_complex_morph_sizing(
+        items,
+        int(shape[0]),
+        int(shape[1]),
+        float(pitch),
+        bool(include_bbox),
+        float(review_trigger_um),
+    )
+    if include_bbox:
+        results = [_attach_circularity(r) for r in results]
+    return results, list(fallback_idx)

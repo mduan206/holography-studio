@@ -434,7 +434,7 @@ class BatchSuiteSubmitRequest(BaseModel):
     v5_z_min_mm: float = Field(default=0.0, ge=0.0, le=95.0)
     v5_z_max_mm: float = Field(default=100.0, ge=5.0, le=100.0)
     storage_profile: Literal["full", "balanced", "compact"] = "balanced"
-    schedule_order: Literal["by_model", "by_segment"] = "by_model"
+    schedule_order: Literal["by_model", "by_segment"] = "by_segment"
     skip_existing: bool = Field(default=True, description="若已有同名且同模型的已完成任务则跳过复用")
     gpu_device: int = Field(default=0, ge=0)
     tags: list[str] = Field(default_factory=list)

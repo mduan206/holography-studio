@@ -1,23 +1,29 @@
 # HoloResNet Studio 部署指南与高性能开发环境清单
 
 > 适用对象：实验室测试人员、科研使用者、C++/CUDA/全栈开发组员  
-> 当前基线版本：**HoloResNet Studio v1.1**（内置 `v4 Dual-PGA` + `ALGO-003 LP-SRV v2` + `ALGO-004 A3c` + `ALGO-005 S3 v2` + `K=600` 密集场解锁）
+> 当前基线版本：**HoloResNet Studio v1.5.0**（内置 `TRAIN-010 Plan B` 3 变体 + `Ortho-DualPGA` + `Clean-LogPOD4` + `v5 Phys`、`ALGO-003 LP-SRV v2`、`ALGO-004 v2` 融合 CUDA 精对焦、`ALGO-005 S3 v2` 32 线程 C++17/OpenMP 形态学定径、批量自动化燃烧片段套件及显存自适应调度）
 
 ---
 
 ## 一、快速部署指南（面向测试与科研使用）
 
-### 1.1 最低与推荐硬件配置
+### 1.1 最低与推荐硬件配置（内置全自动显存分档）
 
-| 项目 | 最低可用（测试/单帧/小批量） | 推荐配置（50–300 帧高频批处理） |
+| 项目 | 最低可用（笔记本 / 中小显存卡） | 推荐配置（50–300 帧高频批处理） |
 |---|---|---|
-| **GPU** | NVIDIA RTX 3060 / 3080 (`>= 12 GB` VRAM) | NVIDIA RTX 3090 / 4090 / 5090 (`24 GB+` VRAM) |
+| **GPU** | NVIDIA RTX 2060 / 3060 / 4060 (`>= 8 GB` VRAM；自动切换省显存档与 OOM 降批保护) | NVIDIA RTX 3090 / 4090 / 5090 (`24 GB+` VRAM) |
 | **CPU** | 8 核 16 线程（支持 AVX2） | 16 核 32 线程（OpenMP 定径线性扩展） |
 | **内存** | 32 GB RAM | 64 GB RAM |
 | **磁盘** | 20 GB 可用空间（SSD） | NVMe SSD（存放实验全息图与 Parquet/ALL_FOCUS 结果） |
 | **系统** | Windows 10/11 64-bit（或 Ubuntu 22.04+ Linux 仅 Web 模式） | Windows 11 64-bit + NVIDIA 驱动 `>= 560`（RTX 50 系需 `>= 572`） |
 
-> **关键规则**：单张 GPU 同时只允许跑 **一个重推理/训练进程**（Windows WDDM 桌面已占 `1.0–1.5 GB`，建议将推理峰值显存控制在 `<= 16 GB`）。后端已内置 `SingleGPUJobManager` 串行队列自动保护。
+> **自动显存自适应（`core_cpp/gpu_vram_profile.py`）**：
+> - `>= 20 GiB`（RTX 3090/4090/5090 等）：全幅强度传播 `batch=24`、复场精聚焦 `batch=8`、PyTorch 缓存水线 `12 GiB`（满血吞吐）；
+> - `14–19 GiB`（RTX 4080/5080/4070 Ti Super 等）：`batch=16 / 6`，水线 `40%` 总显存；
+> - `10–13 GiB`（RTX 3060 12G / 4070 12G 等）：`batch=12 / 4`，水线 `25%` 总显存；
+> - `<= 9 GiB`（RTX 4060 / 3060 Ti / 2080 8G 等）：`batch=6 / 2`，每次网络前向后立即释放 PyTorch 缓存供 CuPy 使用，并内置 CuPy/PyTorch OOM 自动半批重试；
+> - `SM >= 8.0`（RTX 30/40/50）自动使用 `bfloat16`，`SM 7.x`（RTX 20 / T4 / V100）自动降级 `float16`。
+> - **关键规则**：单张 GPU 同时只允许跑 **一个重推理/训练进程**。后端已内置 `SingleGPUJobManager` 串行队列自动保护。
 
 ---
 
@@ -72,7 +78,8 @@ powershell -ExecutionPolicy Bypass -File .\launch_studio.ps1 -WebOnly -Lan -Port
 | `HOLORESNET_STUDIO_DATA_DIR` | `<repo>\studio_data` | DuckDB 元数据库 (`studio.duckdb`) 与任务输出目录 (`runs/`) |
 | `HOLORESNET_CALIBRATION_ROOT` | `E:\Proc_data\标定结果文件夹`（自动回退内置 `runtime_bundle/calibrations`） | `lens_calibration.json` 扫描目录 |
 | `HOLORESNET_DEPTH_RECON_ROOT` | `<repo>\runtime_bundle\depth_reconstruction` | 高级覆盖：指向外部 `depth reconstruction` 开发目录 |
-| `HOLORESNET_ZSLICE_CACHE` | `8` | GPU 复数频谱 LRU 缓存帧数（每帧 1280×1024 约占 45 MB 显存；12 GB 显卡可调为 `4`） |
+| `HOLORESNET_ZSLICE_CACHE` | `8` | GPU 复数频谱 LRU 缓存帧数（每帧 1280×1024 约占 45 MB 显存；8–12 GB 显卡可调为 `4`） |
+| `HOLORESNET_GPU_VRAM_GIB` | *(自动检测)* | 可选覆盖显存档位（如填 `8` / `12` / `16` / `24`，用于模拟或强制切换省显存批大小） |
 | `HOLORESNET_STUDIO_PORT` | `8765` | 后端监听端口 |
 
 ---

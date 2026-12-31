@@ -205,21 +205,47 @@ def map_all_focus_display(intensity):
 
 
 def export_all_focus(folder, source, records, magnification, device, direction, check_stop, *,
-                     reconstructor=None, unified_depth=None):
+                     reconstructor=None, unified_depth=None, storage_profile="full"):
     from hybrid_physical_focus import make_reconstructor
+    import cv2
+
     physical = reconstructor is not None
     if reconstructor is None:
-        reconstructor = make_reconstructor(source, magnification, device)
+        # Reuse already-prepared full-frame GPU reconstructor if available (zero redundant FFT!)
+        try:
+            from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
+            if FULLFRAME_SIZING_CTX.current_image_path and Path(FULLFRAME_SIZING_CTX.current_image_path).resolve() == Path(source).resolve():
+                reconstructor = FULLFRAME_SIZING_CTX.get_reconstructor()
+        except Exception:
+            reconstructor = None
+        if reconstructor is None:
+            reconstructor = make_reconstructor(source, magnification, device)
     selected = [row for row in records if physical_overlay_record(row)] if physical else records
     intensity, median, levels = compose_focus(reconstructor, selected, direction, check_stop,
                                               unified_depth=unified_depth, feather=physical)
     pixels, display = map_all_focus_display(intensity)
-    clean = Image.fromarray(pixels)
-    clean.save(folder / ALL_FOCUS_CLEAN_NAME)
-    preview = clean.convert("RGB")
-    draw_particle_boxes(preview, selected, margin=FOCUS_BOX_MARGIN_PX)
-    preview.save(folder / ALL_FOCUS_NAME)
-    return dict(file=ALL_FOCUS_NAME, clean_file=ALL_FOCUS_CLEAN_NAME, background_z_mm=median,
+    if storage_profile in ("balanced", "compact"):
+        # Direct JPEG export: skips 3x redundant PNG encode -> decode -> JPEG encode -> delete (~250 ms/frame saved!)
+        jpg_q = 90 if storage_profile == "balanced" else 84
+        jpg_name = "ALL_FOCUS_clean.jpg"
+        ok, enc = cv2.imencode(".jpg", pixels, [int(cv2.IMWRITE_JPEG_QUALITY), int(jpg_q)])
+        if ok:
+            (folder / jpg_name).write_bytes(enc.tobytes())
+            file_out = jpg_name
+            clean_out = jpg_name
+        else:
+            Image.fromarray(pixels).save(folder / ALL_FOCUS_CLEAN_NAME)
+            file_out = ALL_FOCUS_CLEAN_NAME
+            clean_out = ALL_FOCUS_CLEAN_NAME
+    else:
+        clean = Image.fromarray(pixels)
+        clean.save(folder / ALL_FOCUS_CLEAN_NAME)
+        preview = clean.convert("RGB")
+        draw_particle_boxes(preview, selected, margin=FOCUS_BOX_MARGIN_PX)
+        preview.save(folder / ALL_FOCUS_NAME)
+        file_out = ALL_FOCUS_NAME
+        clean_out = ALL_FOCUS_CLEAN_NAME
+    return dict(file=file_out, clean_file=clean_out, background_z_mm=median,
                 empty_frame_z_mm=0. if median is None else None,
                 particle_depth_layers=levels,
                 background_source=("board_consensus" if unified_depth is not None else

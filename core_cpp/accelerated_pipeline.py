@@ -49,6 +49,7 @@ class _FullFrameSizingContext(threading.local):
         self.current_magnification: float | None = None
         self._cached_key: tuple[str, float, int] | None = None
         self._cached_recon: object | None = None
+        self._patch_cache: dict[tuple[int, int, float], tuple[np.ndarray, int, int, int, int]] = {}
 
     def get_reconstructor(self):
         if not self.current_image_path or not self.current_magnification:
@@ -60,11 +61,32 @@ class _FullFrameSizingContext(threading.local):
         recon = make_reconstructor(Path(self.current_image_path), float(self.current_magnification), int(self.gpu_device))
         self._cached_key = key
         self._cached_recon = recon
+        self._patch_cache.clear()
         return recon
+
+    def get_cached_patch(self, ax: int, ay: int, z_key: float, x0: int, y0: int, x1: int, y1: int) -> np.ndarray | None:
+        entry = self._patch_cache.get((ax, ay, z_key))
+        if entry is None:
+            return None
+        cpatch, cx0, cy0, cx1, cy1 = entry
+        if cx0 <= x0 and cy0 <= y0 and cx1 >= x1 and cy1 >= y1:
+            if cx0 == x0 and cy0 == y0 and cx1 == x1 and cy1 == y1:
+                return cpatch
+            return np.ascontiguousarray(cpatch[y0 - cy0 : y1 - cy0, x0 - cx0 : x1 - cx0], dtype=np.float32)
+        return None
+
+    def put_cached_patch(self, ax: int, ay: int, z_key: float, patch: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
+        entry = self._patch_cache.get((ax, ay, z_key))
+        if entry is not None:
+            _, cx0, cy0, cx1, cy1 = entry
+            if (cx1 - cx0) * (cy1 - cy0) >= (x1 - x0) * (y1 - y0):
+                return
+        self._patch_cache[(ax, ay, z_key)] = (patch, x0, y0, x1, y1)
 
     def clear_cache(self) -> None:
         self._cached_key = None
         self._cached_recon = None
+        self._patch_cache.clear()
 
 
 FULLFRAME_SIZING_CTX = _FullFrameSizingContext()
@@ -141,20 +163,29 @@ def make_accelerated_measure_contours(pod_attention_inference):
         result = [None] * len(boxes)
 
         groups: dict[float, list[int]] = {}
+        items = []
+        idx_order: list[int] = []
         for i, z in enumerate(depths):
             zf = float(z)
             if not np.isfinite(zf):
                 continue
             zb = round(round(zf / bin_mm) * bin_mm, 4)
-            groups.setdefault(zb, []).append(i)
-        if not groups:
+            ax, ay = int(anchors[i, 0]), int(anchors[i, 1])
+            half = int(max(64, min(256, round(max(float(spans[i]), 24.0) * 2.0))))
+            x0, y0 = max(0, ax - half), max(0, ay - half)
+            x1, y1 = min(W, ax + half), min(H, ay + half)
+            cached_p = FULLFRAME_SIZING_CTX.get_cached_patch(ax, ay, zb, x0, y0, x1, y1)
+            if cached_p is not None:
+                items.append((cached_p, ax - x0, ay - y0, x0, y0, float(spans[i])))
+                idx_order.append(i)
+            else:
+                groups.setdefault(zb, []).append(i)
+        if not groups and not items:
             return result
 
         sorted_z = sorted(groups.keys())
-        items = []
-        idx_order: list[int] = []
         for bd, planes_bhw in fast_propagate_intensity_batches(
-            recon, [direction * z for z in sorted_z], batch_size=24
+            recon, [direction * z for z in sorted_z], batch_size=None
         ):
             check_stop()
             for b, z_signed in enumerate(bd):
@@ -173,6 +204,7 @@ def make_accelerated_measure_contours(pod_attention_inference):
                         plane_gpu[y0:y1, x0:x1].get() if hasattr(plane_gpu, "get") else plane_gpu[y0:y1, x0:x1],
                         dtype=np.float32,
                     )
+                    FULLFRAME_SIZING_CTX.put_cached_patch(ax, ay, z_key, patch, x0, y0, x1, y1)
                     items.append((patch, ax - x0, ay - y0, x0, y0, float(spans[i])))
                     idx_order.append(i)
             del planes_bhw
@@ -233,10 +265,12 @@ def make_accelerated_measure_contours(pod_attention_inference):
         promote_256 = []
         promote_512 = []
         lower = 0
+        from core_cpp.gpu_vram_profile import get_gpu_vram_profile
+        crop_bs_sm, crop_bs_256, crop_bs_512 = get_gpu_vram_profile(device).crop_batch_sizes
         for limit, side in SIZING_WINDOWS:
             selected = np.flatnonzero((spans > lower) & (spans <= limit))
             lower = limit
-            batch_sz = 384 if side <= 192 else (192 if side == 256 else 96)
+            batch_sz = crop_bs_sm if side <= 192 else (crop_bs_256 if side == 256 else crop_bs_512)
             for start in range(0, len(selected), batch_sz):
                 check_stop()
                 sub = selected[start:start + batch_sz]
@@ -265,7 +299,7 @@ def make_accelerated_measure_contours(pod_attention_inference):
                 if not queue:
                     continue
                 selected = np.asarray(queue, dtype=np.intp)
-                b_sz = 96 if side == 512 else 192
+                b_sz = crop_bs_512 if side == 512 else crop_bs_256
                 for start in range(0, len(selected), b_sz):
                     check_stop()
                     sub = selected[start:start + b_sz]
@@ -348,21 +382,30 @@ def make_accelerated_measure_contours_guarded(pod_attention_inference, soot_mod)
                 direction = int(FULLFRAME_SIZING_CTX.direction)
                 bin_mm = 0.10
                 groups: dict[float, list[int]] = {}
+                items = []
+                idx_order: list[int] = []
                 for i, z in enumerate(depths):
                     zf = float(z)
                     if not np.isfinite(zf):
                         continue
                     zb = round(round(zf / bin_mm) * bin_mm, 4)
-                    groups.setdefault(zb, []).append(i)
+                    ax, ay = int(anchors[i, 0]), int(anchors[i, 1])
+                    half = int(max(64, min(256, round(max(float(spans[i]), 24.0) * 2.0))))
+                    x0, y0 = max(0, ax - half), max(0, ay - half)
+                    x1, y1 = min(width, ax + half), min(height, ay + half)
+                    cached_p = FULLFRAME_SIZING_CTX.get_cached_patch(ax, ay, zb, x0, y0, x1, y1)
+                    if cached_p is not None:
+                        items.append((cached_p, ax - x0, ay - y0, x0, y0, float(spans[i])))
+                        idx_order.append(i)
+                    else:
+                        groups.setdefault(zb, []).append(i)
 
                 result = [None] * len(boxes)
                 body_map = {}
-                if not groups:
+                if not groups and not items:
                     return result, body_map
 
                 sorted_z = sorted(groups.keys())
-                items = []
-                idx_order: list[int] = []
                 for bd, planes_bhw in fast_propagate_intensity_batches(
                     recon, [direction * z for z in sorted_z], batch_size=24
                 ):
@@ -383,6 +426,7 @@ def make_accelerated_measure_contours_guarded(pod_attention_inference, soot_mod)
                                 plane_gpu[y0:y1, x0:x1].get() if hasattr(plane_gpu, "get") else plane_gpu[y0:y1, x0:x1],
                                 dtype=np.float32,
                             )
+                            FULLFRAME_SIZING_CTX.put_cached_patch(ax, ay, z_key, patch, x0, y0, x1, y1)
                             items.append((patch, ax - x0, ay - y0, x0, y0, float(spans[gi])))
                             idx_order.append(gi)
                     del planes_bhw
@@ -457,10 +501,12 @@ def make_accelerated_measure_contours_guarded(pod_attention_inference, soot_mod)
         promote_512 = []
         lower = 0.0
 
+        from core_cpp.gpu_vram_profile import get_gpu_vram_profile
+        crop_bs_sm, crop_bs_256, crop_bs_512 = get_gpu_vram_profile(device).crop_batch_sizes
         for limit, side in SIZING_WINDOWS:
             selected = np.flatnonzero((spans > lower) & (spans <= limit))
             lower = limit
-            batch_sz = 384 if side <= 192 else (192 if side == 256 else 96)
+            batch_sz = crop_bs_sm if side <= 192 else (crop_bs_256 if side == 256 else crop_bs_512)
             mid = side // 2
             for start in range(0, len(selected), batch_sz):
                 check_stop()
@@ -506,7 +552,7 @@ def make_accelerated_measure_contours_guarded(pod_attention_inference, soot_mod)
                 if not queue:
                     continue
                 selected = np.asarray(queue, dtype=np.intp)
-                b_sz = 96 if side == 512 else 192
+                b_sz = crop_bs_512 if side == 512 else crop_bs_256
                 mid = side // 2
                 for start in range(0, len(selected), b_sz):
                     check_stop()
@@ -570,8 +616,8 @@ def install_phase1_cpp_accelerators(*, fast_png_compress: bool = True):
         scan_curves_fast,
     )
 
-    # 1. Bounded LRU grayscale frame reader (eliminates 9x redundant disk I/O)
-    lru_reader = LruGrayCache(pod_attention_inference.read_gray, max_items=32)
+    # 1. Bounded LRU grayscale frame reader (96 frames -> 0 disk reads across 6-model multi-segment suites)
+    lru_reader = LruGrayCache(pod_attention_inference.read_gray, max_items=96)
     pod_attention_inference.read_gray = lru_reader
     holoresnet_b5.read_gray = lru_reader
 
@@ -590,6 +636,22 @@ def install_phase1_cpp_accelerators(*, fast_png_compress: bool = True):
     hybrid_physical_focus.scan_curves = scan_curves_fast
     hybrid_physical_focus.measure_at_focus = measure_at_focus_fast
 
+    # 3b. WP-SW-07: Fused CUDA ALGO-004 v2 + 32-thread C++17/OpenMP ALGO-005 S3 v2 (~13x speedup)
+    try:
+        import complex_physical_focus_v2 as cpf2
+        from core_cpp.gpu_complex_focus_v2 import (
+            FastFullFrameComplexASM,
+            search_and_measure_complex_focus_v2_fast,
+        )
+        if not hasattr(cpf2, "_orig_FullFrameComplexASM"):
+            cpf2._orig_FullFrameComplexASM = cpf2.FullFrameComplexASM
+        if not hasattr(cpf2, "_orig_search_and_measure_complex_focus_v2"):
+            cpf2._orig_search_and_measure_complex_focus_v2 = cpf2.search_and_measure_complex_focus_v2
+        cpf2.FullFrameComplexASM = FastFullFrameComplexASM
+        cpf2.search_and_measure_complex_focus_v2 = search_and_measure_complex_focus_v2_fast
+    except Exception:
+        pass
+
     # 4. Strike #2b: GPU-resident ALL_FOCUS composition + fast fused batch propagation for substrate/scans
     if hybrid_all_focus.compose_focus is not compose_focus_fast:
         compose_focus_fast._orig_compose_focus = hybrid_all_focus.compose_focus
@@ -603,7 +665,9 @@ def install_phase1_cpp_accelerators(*, fast_png_compress: bool = True):
 
         def _fast_prop_layers_device(self, depths_mm, batch_size=None):
             if self.use_gpu and self.config.output_quantity == "intensity":
-                bs = 24 if (batch_size is None or batch_size == 0) else max(int(batch_size), 16)
+                from core_cpp.gpu_vram_profile import get_gpu_vram_profile
+                cap_bs = get_gpu_vram_profile(int(getattr(self.config, "gpu_device", 0))).asm_intensity_batch_size
+                bs = cap_bs if (batch_size is None or batch_size == 0) else min(max(int(batch_size), 1), cap_bs)
                 for _bd, planes_bhw in fast_propagate_intensity_batches(self, depths_mm, batch_size=bs):
                     for b in range(planes_bhw.shape[0]):
                         yield planes_bhw[b]

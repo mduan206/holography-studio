@@ -215,6 +215,108 @@ py::list py_batch_contour_metrics_varpatches(
     return py_res;
 }
 
+py::tuple py_batch_complex_morph_sizing(
+    py::list items,
+    int full_h, int full_w,
+    double pitch,
+    bool include_bbox,
+    double review_trigger_um
+) {
+    // items: list of (re_crop, im_crop, attn_crop, x0, y0, x_full, y_full, dp, coplanar_nx2, focus_accepted)
+    const int N = static_cast<int>(items.size());
+    struct MorphTask {
+        py::array_t<float, py::array::c_style | py::array::forcecast> re_arr;
+        py::array_t<float, py::array::c_style | py::array::forcecast> im_arr;
+        py::array_t<float, py::array::c_style | py::array::forcecast> att_arr;
+        py::array_t<double, py::array::c_style | py::array::forcecast> cop_arr;
+        const float* re_p;
+        const float* im_p;
+        const float* att_p;
+        const double* cop_p;
+        int crop_h, crop_w, x0, y0, n_cop;
+        double x_full, y_full, dp;
+        bool focus_accepted;
+    };
+    std::vector<MorphTask> tasks;
+    tasks.reserve(N);
+    for (int i = 0; i < N; ++i) {
+        py::tuple t = items[i].cast<py::tuple>();
+        MorphTask tk;
+        tk.re_arr = t[0].cast<py::array_t<float, py::array::c_style | py::array::forcecast>>();
+        tk.im_arr = t[1].cast<py::array_t<float, py::array::c_style | py::array::forcecast>>();
+        tk.att_arr = t[2].cast<py::array_t<float, py::array::c_style | py::array::forcecast>>();
+        tk.cop_arr = t[8].cast<py::array_t<double, py::array::c_style | py::array::forcecast>>();
+        tk.re_p = tk.re_arr.data();
+        tk.im_p = tk.im_arr.data();
+        tk.att_p = tk.att_arr.data();
+        tk.crop_h = static_cast<int>(tk.re_arr.shape(0));
+        tk.crop_w = static_cast<int>(tk.re_arr.shape(1));
+        tk.x0 = t[3].cast<int>();
+        tk.y0 = t[4].cast<int>();
+        tk.x_full = t[5].cast<double>();
+        tk.y_full = t[6].cast<double>();
+        tk.dp = t[7].cast<double>();
+        tk.n_cop = (tk.cop_arr.ndim() == 2 && tk.cop_arr.shape(1) == 2) ? static_cast<int>(tk.cop_arr.shape(0)) : 0;
+        tk.cop_p = tk.n_cop > 0 ? tk.cop_arr.data() : nullptr;
+        tk.focus_accepted = t[9].cast<bool>();
+        tasks.push_back(std::move(tk));
+    }
+
+    std::vector<holo::MorphResult> out(N);
+    {
+        py::gil_scoped_release release;
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (int i = 0; i < N; ++i) {
+            const auto& tk = tasks[i];
+            out[i] = holo::segment_particle_complex_morph_cpp(
+                tk.re_p, tk.im_p, tk.att_p,
+                tk.crop_h, tk.crop_w, tk.x0, tk.y0,
+                full_h, full_w,
+                tk.x_full, tk.y_full, tk.dp, pitch,
+                tk.cop_p, tk.n_cop,
+                include_bbox, tk.focus_accepted, review_trigger_um
+            );
+        }
+    }
+
+    py::list py_res(N);
+    py::list fallback_idx;
+    for (int i = 0; i < N; ++i) {
+        const auto& r = out[i];
+        if (r.needs_python_fallback) {
+            fallback_idx.append(i);
+            py_res[i] = py::none();
+            continue;
+        }
+        if (!r.valid) {
+            py_res[i] = py::none();
+            continue;
+        }
+        py::dict d;
+        d["centroid_x_px"] = r.centroid_x_px;
+        d["centroid_row_px_from_top"] = r.centroid_row_px_from_top;
+        d["apparent_area_px"] = r.apparent_area_px;
+        d["apparent_area_um2"] = r.apparent_area_um2;
+        d["apparent_equivalent_diameter_um"] = r.apparent_equivalent_diameter_um;
+        d["longest_diameter_um"] = r.longest_diameter_um;
+        d["shortest_diameter_um"] = r.shortest_diameter_um;
+        if (include_bbox) {
+            d["contour_left_px"] = r.contour_left_px;
+            d["contour_top_px"] = r.contour_top_px;
+            d["contour_right_px"] = r.contour_right_px;
+            d["contour_bottom_px"] = r.contour_bottom_px;
+            d["_scale_factor"] = r.scale_factor;
+            py::array_t<uint8_t> mask_arr({r.mask_h, r.mask_w});
+            if (!r.mask.empty()) {
+                std::memcpy(mask_arr.mutable_data(), r.mask.data(), r.mask.size());
+            }
+            d["_mask"] = std::move(mask_arr);
+        }
+        py_res[i] = std::move(d);
+    }
+    return py::make_tuple(py_res, fallback_idx);
+}
+
 int get_omp_max_threads() {
 #ifdef _OPENMP
     return omp_get_max_threads();
@@ -247,5 +349,8 @@ PYBIND11_MODULE(_holoresnet_core, m) {
     m.def("batch_contour_metrics_varpatches", &py_batch_contour_metrics_varpatches,
           py::arg("items"), py::arg("full_h"), py::arg("full_w"),
           py::arg("pitch"), py::arg("adaptive") = true, py::arg("include_bbox") = false);
+    m.def("batch_complex_morph_sizing", &py_batch_complex_morph_sizing,
+          py::arg("items"), py::arg("full_h"), py::arg("full_w"),
+          py::arg("pitch"), py::arg("include_bbox") = true, py::arg("review_trigger_um") = 100.0);
     m.def("get_omp_max_threads", &get_omp_max_threads);
 }

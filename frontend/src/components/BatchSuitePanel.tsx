@@ -102,7 +102,7 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
   const [denseScoreThreshold, setDenseScoreThreshold] = useState<number>(0.2);
   const [saveDiagnostics, setSaveDiagnostics] = useState<boolean>(true);
   const [storageProfile, setStorageProfile] = useState<'full' | 'balanced' | 'compact'>('balanced');
-  const [scheduleOrder, setScheduleOrder] = useState<'by_model' | 'by_segment'>('by_model');
+  const [scheduleOrder, setScheduleOrder] = useState<'by_model' | 'by_segment'>('by_segment');
   const [skipExisting, setSkipExisting] = useState<boolean>(true);
 
   const [submitting, setSubmitting] = useState(false);
@@ -473,8 +473,8 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
                   onChange={(e) => setScheduleOrder(e.target.value as 'by_model' | 'by_segment')}
                   className="ml-select !h-5 text-[11px]"
                 >
-                  <option value="by_model">按模型分组（显存热缓存最优）</option>
-                  <option value="by_segment">按片段分组（逐段出齐多模型）</option>
+                  <option value="by_segment">按片段分组（共享帧特征缓存 · 极速推荐）</option>
+                  <option value="by_model">按模型分组（逐模型跑完全部片段）</option>
                 </select>
                 <label className="ml-check text-[11px]">
                   <input type="checkbox" checked={skipExisting} onChange={(e) => setSkipExisting(e.target.checked)} />

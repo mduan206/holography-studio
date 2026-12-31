@@ -80,4 +80,52 @@ std::vector<ContourResult> batch_contour_metrics_frame_cpp(
     bool include_bbox
 );
 
+struct MorphResult {
+    bool valid = false;
+    bool needs_python_fallback = false;
+    double scale_factor = 1.0;
+    double centroid_x_px = 0.0;
+    double centroid_row_px_from_top = 0.0;
+    double apparent_area_px = 0.0;
+    double apparent_area_um2 = 0.0;
+    double apparent_equivalent_diameter_um = 0.0;
+    double longest_diameter_um = 0.0;
+    double shortest_diameter_um = 0.0;
+    int contour_left_px = 0;
+    int contour_top_px = 0;
+    int contour_right_px = 0;
+    int contour_bottom_px = 0;
+    int mask_h = 0;
+    int mask_w = 0;
+    std::vector<uint8_t> mask;  // tight binary mask (at scale_factor resolution) for cv2 circularity
+};
+
+// Shared low-level helpers exposed for morph_core.cpp
+void gaussian_filter_reflect_f32_pub(const float* src, float* dst, int H, int W, double sigma);
+ContourResult fourier_4x_subpixel_metrics_pub(
+    const float* plane, int H, int W,
+    int cx, int cy,
+    int offset_x, int offset_y,
+    int full_h, int full_w,
+    double pitch,
+    bool include_bbox,
+    double thr_frac
+);
+
+MorphResult segment_particle_complex_morph_cpp(
+    const float* re_crop,
+    const float* im_crop,
+    const float* attn_crop,
+    int crop_h, int crop_w,
+    int crop_x0, int crop_y0,
+    int full_h, int full_w,
+    double x_full, double y_full,
+    double pred_d_px,
+    double pitch,
+    const double* coplanar_xy, int n_coplanar,
+    bool include_bbox,
+    bool focus_accepted,
+    double review_trigger_um
+);
+
 }  // namespace holo

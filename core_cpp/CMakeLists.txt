@@ -11,6 +11,7 @@ find_package(OpenMP REQUIRED)
 
 pybind11_add_module(_holoresnet_core MODULE
     src/contour_core.cpp
+    src/morph_core.cpp
     src/bindings.cpp
 )
 

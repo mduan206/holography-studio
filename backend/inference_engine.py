@@ -13,6 +13,7 @@ Zero modifications to `E:\\processing program\\depth reconstruction\\`:
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import csv
 import json
 from pathlib import Path
@@ -73,6 +74,18 @@ class WarmModelRegistry:
             self._nets.clear()
         if self._lru_reader is not None:
             self._lru_reader.clear()
+        try:
+            import holoresnet_b5 as hb5
+            if hasattr(hb5, "SHARED_FRAME_FEATURE_CACHE"):
+                hb5.SHARED_FRAME_FEATURE_CACHE.clear()
+        except Exception:
+            pass
+        try:
+            import hybrid_masks as hm
+            if hasattr(hm, "clear_substrate_cache"):
+                hm.clear_substrate_cache()
+        except Exception:
+            pass
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -570,6 +583,7 @@ def build_worker_job_payload(req_dict: dict[str, Any], *, images_override: list[
         "v5_band_mode": str(req_dict.get("v5_band_mode", "full100")),
         "v5_z_min_mm": float(req_dict.get("v5_z_min_mm", 0.0)),
         "v5_z_max_mm": float(req_dict.get("v5_z_max_mm", 100.0)),
+        "storage_profile": str(req_dict.get("storage_profile", "full") or "full"),
         # v5_phys / v4_dual_pga / v4_raw_only / b5 perform their own built-in POD+PGA background modeling
         # and never consume legacy CF2/CF3 NeuralFlameBackground; disable to avoid unused legacy
         # checkpoint loading and keep runtime_bundle 100% self-contained across CF2/CF3/CF4/CF5.
@@ -614,17 +628,28 @@ def _save_diagnostics_npz(frame_dir: Path, maps: dict[str, np.ndarray]) -> list[
     return sorted(maps.keys())
 
 
-def _parse_frame_dir_record(job_id: str, frame_index: int, frame_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _parse_frame_dir_record(
+    job_id: str,
+    frame_index: int,
+    frame_dir: Path,
+    *,
+    avail_diag_override: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     summary_path = frame_dir / "summary.json"
     csv_path = frame_dir / "focused_particle_measurements.csv"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
     _fields, rows = _read_csv_rows(csv_path) if csv_path.is_file() else ([], [])
 
-    avail_diag: list[str] = []
     diag_path = frame_dir / "diagnostics.npz"
-    if diag_path.is_file():
-        with np.load(diag_path) as data:
-            avail_diag = sorted(list(data.files))
+    if avail_diag_override is not None:
+        avail_diag = sorted(list(avail_diag_override))
+        has_diag = len(avail_diag) > 0
+    else:
+        avail_diag = []
+        has_diag = diag_path.is_file()
+        if has_diag:
+            with np.load(diag_path) as data:
+                avail_diag = sorted(list(data.files))
 
     src = str(summary.get("source_image") or "")
     frame_meta = {
@@ -649,7 +674,7 @@ def _parse_frame_dir_record(job_id: str, frame_index: int, frame_dir: Path) -> t
         "has_all_focus_clean": (frame_dir / "ALL_FOCUS_clean.png").is_file()
         or (frame_dir / "ALL_FOCUS_clean.jpg").is_file()
         or (frame_dir / "ALL_FOCUS_clean.webp").is_file(),
-        "has_diagnostics": diag_path.is_file(),
+        "has_diagnostics": has_diag,
         "available_diagnostics": avail_diag,
     }
     return frame_meta, rows
@@ -726,6 +751,8 @@ def execute_studio_job(
         frames_root = output_dir / "frames"
         ingested: set[int] = set()
         t_start = time.perf_counter()
+        diag_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="diag_io")
+        diag_futures: list[Future] = []
 
         def _progress(pct: float, msg: str) -> None:
             m = _FRAME_SAVED_RE.search(msg)
@@ -736,19 +763,29 @@ def execute_studio_job(
                     fdir = frames_root / f"{fidx:05d}_{stem}"
                     if fdir.is_dir():
                         is_kf = fidx in key_frame_indices
+                        avail_override: list[str] | None = None
                         if save_diag and (storage_profile != "compact" or is_kf):
                             maps = WARM_REGISTRY.snapshot_diagnostics()
-                            _save_diagnostics_npz(fdir, maps)
+                            if maps:
+                                avail_override = sorted(maps.keys())
+                                diag_futures.append(diag_pool.submit(_save_diagnostics_npz, fdir, maps))
                         if storage_profile != "full":
                             apply_storage_profile_to_frame(
                                 fdir, storage_profile, is_keyframe=is_kf, remove_frame_csv=False
                             )
-                        fmeta, frows = _parse_frame_dir_record(job_id, fidx, fdir)
+                        fmeta, frows = _parse_frame_dir_record(
+                            job_id, fidx, fdir, avail_diag_override=avail_override
+                        )
                         ingested.add(fidx)
                         on_frame_saved(fmeta, frows)
             on_progress(float(pct), msg, len(ingested), total_frames)
 
-        summary = worker_mod.run_hybrid(payload, output_dir, _progress, check_control)
+        try:
+            summary = worker_mod.run_hybrid(payload, output_dir, _progress, check_control)
+        finally:
+            for fut in diag_futures:
+                fut.result()
+            diag_pool.shutdown(wait=True)
 
         # Ensure any remaining frames not caught by regex are ingested
         for fidx in range(1, total_frames + 1):

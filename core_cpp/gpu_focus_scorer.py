@@ -86,13 +86,24 @@ def _get_prop_kernels():
     return _PROP_BUILD_KERNEL, _PROP_CROP_KERNEL
 
 
-def fast_propagate_intensity_batches(recon, depths_mm, batch_size: int = 16):
-    """Fused CUDA angular-spectrum batch propagator yielding (batch_depths, planes_bhw_f32)."""
+def fast_propagate_intensity_batches(recon, depths_mm, batch_size: int | None = None):
+    """Fused CUDA angular-spectrum batch propagator yielding (batch_depths, planes_bhw_f32).
+
+    Automatically caps `batch_size` to the active GPU's VRAM tier and recovers gracefully
+    from CuPy/PyTorch OOM by releasing memory pools and halving the batch size.
+    """
+    from core_cpp.gpu_vram_profile import get_gpu_vram_profile, release_gpu_memory_pools
+
     depths = np.asarray(list(depths_mm), dtype=np.float64)
     if depths.size == 0:
         return
+    dev_idx = int(getattr(recon.config, "gpu_device", 0))
+    prof = get_gpu_vram_profile(dev_idx)
+    eff_bs = int(prof.asm_intensity_batch_size if batch_size is None else min(int(batch_size), prof.asm_intensity_batch_size))
+    eff_bs = max(1, eff_bs)
+
     if not (recon.use_gpu and recon.config.output_quantity == "intensity"):
-        for batch_depths, fields in recon.propagate_field_batches_device(depths, batch_size=batch_size):
+        for batch_depths, fields in recon.propagate_field_batches_device(depths, batch_size=eff_bs):
             B = len(batch_depths)
             planes_list = [recon._to_quantity_device(fields[b], float(batch_depths[b])) for b in range(B)]
             planes_bhw = cp.ascontiguousarray(cp.stack(planes_list, axis=0), dtype=cp.float32) if recon.use_gpu else np.stack(planes_list, axis=0)
@@ -116,30 +127,41 @@ def fast_propagate_intensity_batches(recon, depths_mm, batch_size: int = 16):
     threads = 256
     blocks_spec = (HW_pad + threads - 1) // threads
 
-    # Reuse one scratch spectra buffer across batches of size <= batch_size
-    max_b = min(int(batch_size), int(depths.size))
-    spectra_buf = cp.empty((max_b, Hp, Wp), dtype=cp.complex64)
-
-    for start in range(0, int(depths.size), max_b):
+    # Reuse one scratch spectra buffer across batches; halve automatically if low-VRAM OOM occurs
+    max_b = min(eff_bs, int(depths.size))
+    spectra_buf = None
+    start = 0
+    while start < int(depths.size):
         batch_depths = depths[start : start + max_b]
         B = int(batch_depths.size)
-        z_m_gpu = cp.asarray((batch_depths * 1e-3).astype(np.float32))
-        sp_view = spectra_buf[:B]
-        build_k(
-            (blocks_spec,), (threads,),
-            (spec, kz, prop, srate, z_m_gpu, np.int32(B), np.int32(HW_pad), np.int32(bandlimit), sp_view),
-        )
-        fields = cp.fft.ifft2(sp_view, axes=(-2, -1))
-        out_bhw = cp.empty((B, H, W), dtype=cp.float32)
-        total_out = B * H * W
-        blocks_out = (total_out + threads - 1) // threads
-        crop_k(
-            (blocks_out,), (threads,),
-            (fields, np.int32(B), np.int32(Hp), np.int32(Wp), np.int32(y0), np.int32(x0), np.int32(H), np.int32(W), out_bhw),
-        )
-        del fields
+        try:
+            if spectra_buf is None or spectra_buf.shape[0] < B:
+                spectra_buf = cp.empty((max_b, Hp, Wp), dtype=cp.complex64)
+            z_m_gpu = cp.asarray((batch_depths * 1e-3).astype(np.float32))
+            sp_view = spectra_buf[:B]
+            build_k(
+                (blocks_spec,), (threads,),
+                (spec, kz, prop, srate, z_m_gpu, np.int32(B), np.int32(HW_pad), np.int32(bandlimit), sp_view),
+            )
+            fields = cp.fft.ifft2(sp_view, axes=(-2, -1))
+            out_bhw = cp.empty((B, H, W), dtype=cp.float32)
+            total_out = B * H * W
+            blocks_out = (total_out + threads - 1) // threads
+            crop_k(
+                (blocks_out,), (threads,),
+                (fields, np.int32(B), np.int32(Hp), np.int32(Wp), np.int32(y0), np.int32(x0), np.int32(H), np.int32(W), out_bhw),
+            )
+            del fields
+        except cp.cuda.memory.OutOfMemoryError:
+            spectra_buf = None
+            release_gpu_memory_pools(dev_idx)
+            if max_b <= 1:
+                raise
+            max_b = max(1, max_b // 2)
+            continue
         yield batch_depths, out_bhw
         del out_bhw
+        start += B
 
 
 # Fused CUDA kernel: 1 block (256 threads) per (plane_in_batch, member_roi) pair.
