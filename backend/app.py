@@ -26,6 +26,7 @@ from backend import __version__
 from backend.config import (
     BUNDLED_CALIBRATION_ROOT,
     CALIBRATION_ROOT,
+    FOCUS_STATUS_LABELS,
     IMAGE_EXTENSIONS,
     LAB_DATA_ROOT,
     PROC_DATA_ROOT,
@@ -36,6 +37,7 @@ from backend.config import (
     SUPPORTED_PIPELINES,
     SUPPORTED_SUBSTRATE_MODES,
     ensure_data_dirs,
+    focus_status_label,
 )
 from backend.batch_suite import (
     STORAGE_PROFILE_INFO,
@@ -246,7 +248,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 "Ortho-Dual-PGA (TRAIN-010 Updated · 3-Slot Simplex PGA + Best Axial Accuracy)",
                 "HoloResNet v5 Phys (TRAIN-007 · step100 EMA + B4_LogBand + Movable 5cm Band)",
                 "ALGO-003 LP-SRV v2 (>=100um soot review)",
-                "ALGO-004 Complex Cascade Focus A3c (ToG/GoG -> Dubois-Tenengrad)",
+                "ALGO-004 v2 (ALGO-006) Physics-Verified Consensus Complex Focus (ToG/GoG <-> Dubois-Tenengrad)",
                 "ALGO-005 Morph Subpx FWHM Segmentation S3 v2",
                 "Dense Field K=600 Threshold Unlock (b5_score_threshold)",
             ],
@@ -736,6 +738,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         particle_id: int,
         span_mm: float = Query(default=6.0, ge=0.5, le=50.0),
         step_mm: float = Query(default=0.25, ge=0.05, le=5.0),
+        method: str = Query(default="complex_algo004", pattern="^(complex_algo004|legacy)$"),
     ) -> dict[str, Any]:
         job = storage.get_job(job_id, include_detail=True)
         if job is None:
@@ -747,6 +750,11 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         img_path = Path(particle["source_image"])
         if not img_path.is_file():
             raise HTTPException(status_code=404, detail=f"原始全息图不存在：{img_path}")
+        frame = storage.get_frame(job_id, frame_index)
+        frame_dir = Path(frame["frame_dir"]) if frame and frame.get("frame_dir") else None
+        frame_particles = storage.query_particles(
+            job_id, frame_index=frame_index, limit=5000
+        )["items"]
         mag, direction, gpu_device = _resolve_job_optics_params(job)
         return zslice_service.compute_particle_focus_curve(
             job_id=job_id,
@@ -758,6 +766,9 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             span_mm=span_mm,
             step_mm=step_mm,
             gpu_device=gpu_device,
+            method=method,
+            frame_dir=frame_dir,
+            frame_particles=frame_particles,
         )
 
     # ------------------------------ Particle Review, Recheck & Manual ROI --
@@ -778,8 +789,14 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             updates["apparent_equivalent_diameter_um"] = float(req.apply_refined_diameter_um)
             updates["measurement_valid"] = True
             updates["size_reason"] = ""
+        if req.apply_refined_longest_diameter_um is not None:
+            updates["longest_diameter_um"] = float(req.apply_refined_longest_diameter_um)
+        if req.apply_refined_shortest_diameter_um is not None:
+            updates["shortest_diameter_um"] = float(req.apply_refined_shortest_diameter_um)
         if req.apply_refined_circularity is not None:
             updates["circularity"] = float(req.apply_refined_circularity)
+        if req.apply_focus_status is not None:
+            updates["focus_status"] = str(req.apply_focus_status)
 
         updated, agg = storage.set_particle_review(
             job_id, frame_index, particle_id, req.review_status, updates=updates
@@ -829,6 +846,11 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         img_path = Path(particle["source_image"])
         if not img_path.is_file():
             raise HTTPException(status_code=404, detail=f"原始全息图不存在：{img_path}")
+        frame = storage.get_frame(job_id, frame_index)
+        frame_dir = Path(frame["frame_dir"]) if frame and frame.get("frame_dir") else None
+        frame_particles = storage.query_particles(
+            job_id, frame_index=frame_index, limit=5000
+        )["items"]
         mag, direction, gpu_device = _resolve_job_optics_params(job)
         res = zslice_service.recheck_particle_dense(
             job_id=job_id,
@@ -840,6 +862,9 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             span_mm=req.span_mm,
             step_mm=req.step_mm,
             gpu_device=gpu_device,
+            method=req.method,
+            frame_dir=frame_dir,
+            frame_particles=frame_particles,
         )
         if req.auto_flag:
             storage.set_particle_review(job_id, frame_index, particle_id, "flagged")
@@ -860,6 +885,10 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
         img_path = Path(frame["source_image"])
         if not img_path.is_file():
             raise HTTPException(status_code=404, detail=f"原始全息图不存在：{img_path}")
+        frame_dir = Path(frame["frame_dir"]) if frame.get("frame_dir") else None
+        frame_particles = storage.query_particles(
+            job_id, frame_index=frame_index, limit=5000
+        )["items"]
         mag, direction, gpu_device = _resolve_job_optics_params(job)
         out = zslice_service.recompute_manual_roi(
             job_id=job_id,
@@ -872,6 +901,8 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             span_mm=req.span_mm,
             step_mm=req.step_mm,
             gpu_device=gpu_device,
+            frame_dir=frame_dir,
+            frame_particles=frame_particles,
         )
         inserted, agg = storage.insert_manual_particle(job_id, frame_index, out["record"])
         return {
@@ -1321,11 +1352,15 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             write_particles_parquet(dst_parquet, job_id, rows)
         if dst_csv is not None:
             import csv as _csv
-            fieldnames = list(rows[0].keys()) if rows else ["job_id", "frame_index", "particle_id", "review_status"]
+            csv_rows = [
+                {**r, "focus_status_label": focus_status_label(r.get("focus_status"))}
+                for r in rows
+            ]
+            fieldnames = list(csv_rows[0].keys()) if csv_rows else ["job_id", "frame_index", "particle_id", "review_status", "focus_status", "focus_status_label"]
             with dst_csv.open("w", encoding="utf-8-sig", newline="") as f:
                 writer = _csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
-                writer.writerows(rows)
+                writer.writerows(csv_rows)
         return len(rows)
 
     @app.post("/api/jobs/{job_id}/save-dialog", response_model=SaveDialogResponse)

@@ -179,9 +179,16 @@ export const api = {
     return reqJson<PointCloudResponse>(`/api/jobs/${encodeURIComponent(jobId)}/point-cloud?${qs.toString()}`);
   },
 
-  focusCurve: (jobId: string, frameIndex: number, particleId: number, spanMm = 6.0, stepMm = 0.25) =>
+  focusCurve: (
+    jobId: string,
+    frameIndex: number,
+    particleId: number,
+    spanMm = 6.0,
+    stepMm = 0.25,
+    method: 'complex_algo004' | 'legacy' = 'complex_algo004'
+  ) =>
     reqJson<FocusCurveResponse>(
-      `/api/jobs/${encodeURIComponent(jobId)}/frames/${frameIndex}/particles/${particleId}/focus-curve?span_mm=${spanMm}&step_mm=${stepMm}`
+      `/api/jobs/${encodeURIComponent(jobId)}/frames/${frameIndex}/particles/${particleId}/focus-curve?span_mm=${spanMm}&step_mm=${stepMm}&method=${method}`
     ),
 
   reviewParticle: (
@@ -192,7 +199,10 @@ export const api = {
       review_status: 'unreviewed' | 'confirmed' | 'flagged' | 'deleted';
       apply_refined_z_mm?: number | null;
       apply_refined_diameter_um?: number | null;
+      apply_refined_longest_diameter_um?: number | null;
+      apply_refined_shortest_diameter_um?: number | null;
       apply_refined_circularity?: number | null;
+      apply_focus_status?: string | null;
     }
   ) =>
     reqJson<{ particle: import('./types').ParticleRecord; job_aggregate: Record<string, unknown> }>(
@@ -260,7 +270,7 @@ export const api = {
     jobId: string,
     frameIndex: number,
     particleId: number,
-    body: { span_mm?: number; step_mm?: number; auto_flag?: boolean } = {}
+    body: { span_mm?: number; step_mm?: number; auto_flag?: boolean; method?: 'complex_algo004' | 'legacy' } = {}
   ) =>
     reqJson<import('./types').ParticleRecheckResponse>(
       `/api/jobs/${encodeURIComponent(jobId)}/frames/${frameIndex}/particles/${particleId}/recheck`,

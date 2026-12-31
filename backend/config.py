@@ -71,6 +71,25 @@ SUPPORTED_FOCUS_MODES = ("learned", "particles")
 SUPPORTED_SUBSTRATE_MODES = ("auto", "frame", "band", "off")
 IMAGE_EXTENSIONS = (".tif", ".tiff", ".bmp", ".png", ".jpg", ".jpeg")
 
+# Canonical Chinese labels for ALGO-004 v2 (ALGO-006) & legacy physical focus statuses
+FOCUS_STATUS_LABELS: dict[str, str] = {
+    "accepted_consensus_tog": "共识精聚焦 (ToG+Dubois 一致)",
+    "accepted_dubois_override": "复场纠偏 (Dubois 否决跳峰)",
+    "accepted_complex_tog": "复场精聚焦 (ToG/GoG)",
+    "accepted_complex_dubois": "复场精聚焦 (Dubois)",
+    "flat_keep_coarse": "平峰保留粗深度",
+    "manual_refined": "手动框选复算",
+    "accepted": "传统光强精聚焦",
+    "focus_without_contour": "已聚焦 (无有效轮廓)",
+    "board_consensus": "标定板统一焦面",
+}
+
+
+def focus_status_label(status: str | None) -> str:
+    if not status:
+        return ""
+    return FOCUS_STATUS_LABELS.get(str(status), str(status))
+
 # Max GPU-resident AngularSpectrumReconstructor instances in the z-slice cache.
 # Each 1280x1024 complex64 spectrum + buffers takes ~45 MB VRAM -> 8 entries ~= 360 MB.
 ZSLICE_CACHE_MAX_ITEMS = int(os.environ.get("HOLORESNET_ZSLICE_CACHE", "8"))

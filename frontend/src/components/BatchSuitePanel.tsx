@@ -821,7 +821,7 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
                     <>
                       <label className="ml-check">
                         <input type="checkbox" checked={complexPhysicalFocus} onChange={(e) => setComplexPhysicalFocus(e.target.checked)} />
-                        <span>复数波前级联精对焦 (ALGO-004 A3c · 0–100 mm)</span>
+                        <span>复数波前共识精对焦 (ALGO-004 v2 · 0–100 mm)</span>
                       </label>
                       <label className="ml-check">
                         <input

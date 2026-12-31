@@ -460,13 +460,13 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
         )
         if physical_focus:
             manifest.update(coarse_model="shared_angular_spectrum_scan", physical_focus=scan,
-                            physical_focus_revision=4 if use_complex_focus else 3,
+                            physical_focus_revision=5 if use_complex_focus else 3,
                             candidate_model=(radial_spec["source"] if use_yolo else pipeline),
                             candidate_feature_grid=(None if use_yolo else
                                                     dict(model_group=group, pixel_size_um=model_pitch,
                                                          role="xy_candidates_only")),
                             local_focus=dict(
-                                method=("complex_cascade_tog_dubois" if use_complex_focus else
+                                method=("complex_v2_consensus_tog_dubois" if use_complex_focus else
                                         "board_radial_consensus" if plate_focus else "roi_dark_core_signed_edge"),
                                 clean_wavefield=bool(use_complex_focus),
                                 coarse_step_mm=0.25 if use_complex_focus else scan["coarse_step_mm"],
@@ -872,18 +872,45 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             physical_reconstructor = None
             complex_review_bodies = {}
             if physical_focus and use_complex_focus:
-                from complex_physical_focus import search_and_measure_complex_focus
+                import complex_physical_focus_v2 as cpf_v2
 
-                progress(pct, f"{prefix} · 无截断复数波前级联精对焦（{len(boxes)} 个候选）")
+                progress(pct, f"{prefix} · 无截断复数波前共识精对焦 ALGO-004 v2（{len(boxes)} 个候选）")
                 focus_attn = (getattr(b5_detector, "last_focus_attn_map", None)
                               if (b5 and (b5_v4_dual or b5_v4_raw or b5_v5_family)) else None)
-                boxes, physical_results, physical_summary, contours, complex_review_bodies = search_and_measure_complex_focus(
-                    gray, box_centers(boxes), detected[:, 4], coarse, pitch, scan, fusion["direction"],
-                    device, check_stop, review_ctx=review_ctx, attention_map=focus_attn,
-                    use_morph_segmenter=bool(job.get("morph_contour_sizing", True)),
-                    review_trigger_um=float(soot_review_cfg.trigger_diam_um),
-                    return_review_bodies=True,
+                centers_xy = box_centers(boxes)
+                pred_d_nb = cpf_v2.decode_scale_priors_v2(centers_xy, coarse, review_ctx)
+                all_nb_nx5 = (
+                    np.column_stack((centers_xy[:, 0], centers_xy[:, 1], coarse, detected[:, 4], pred_d_nb)).astype(np.float64)
+                    if len(centers_xy) else None
                 )
+                # WP-SW-06 near-camera guard: clamp lo >= 1.0 mm for z_c >= 2.0 mm to avoid Im(z=0)=0 pull
+                # while keeping complex_physical_focus_v2.py byte-identical to Track A SHA-256.
+                _orig_pdw = cpf_v2.point_depth_windows
+
+                def _near_camera_guarded_pdw(c_arr, d_arr):
+                    wins = _orig_pdw(c_arr, d_arr)
+                    d_f = np.asarray(d_arr, dtype=float)
+                    mask = d_f >= 2.0
+                    if np.any(mask):
+                        wins[mask, 0] = np.maximum(wins[mask, 0], 1.0)
+                    return wins
+
+                cpf_v2.point_depth_windows = _near_camera_guarded_pdw
+                try:
+                    boxes, physical_results, physical_summary, contours, complex_review_bodies = (
+                        cpf_v2.search_and_measure_complex_focus_v2(
+                            gray, centers_xy, detected[:, 4], coarse, pitch, scan, fusion["direction"],
+                            device, check_stop,
+                            cfg=cpf_v2.FocusV2Config.v5_full_v2(),
+                            review_ctx=review_ctx, attention_map=focus_attn,
+                            all_neighbors=all_nb_nx5,
+                            use_morph_segmenter=bool(job.get("morph_contour_sizing", True)),
+                            review_trigger_um=float(soot_review_cfg.trigger_diam_um),
+                            return_review_bodies=True,
+                        )
+                    )
+                finally:
+                    cpf_v2.point_depth_windows = _orig_pdw
                 detected[:, :4] = boxes
             elif physical_focus:
                 progress(pct, f"{prefix} · 实际物方粗扫与精聚焦（{len(boxes)} 个候选）")

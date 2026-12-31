@@ -12,6 +12,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from backend.config import focus_status_label
 import duckdb
 import numpy as np
 import pyarrow as pa
@@ -898,17 +899,32 @@ class StudioStorage:
             csv_path = out_dir / "particle_measurements.csv"
             if finalize or csv_path.is_file():
                 fieldnames = [c for c, _, _ in PARTICLE_COLUMNS if c != "edit_history_json"]
+                if "focus_status_label" not in fieldnames:
+                    idx_fs = fieldnames.index("focus_status") + 1 if "focus_status" in fieldnames else len(fieldnames)
+                    fieldnames.insert(idx_fs, "focus_status_label")
                 if csv_path.is_file():
                     with csv_path.open(encoding="utf-8-sig", newline="") as f:
                         reader = csv.DictReader(f)
                         fieldnames = list(dict.fromkeys([*(reader.fieldnames or ()), *fieldnames]))
                         old = {(r.get("frame_index"), r.get("particle_id")): r for r in reader}
-                    rows = [{**old.get((str(r["frame_index"]), str(r["particle_id"])), {}), **r} for r in rows]
+                    csv_rows = [
+                        {
+                            **old.get((str(r["frame_index"]), str(r["particle_id"])), {}),
+                            **r,
+                            "focus_status_label": focus_status_label(r.get("focus_status")),
+                        }
+                        for r in rows
+                    ]
+                else:
+                    csv_rows = [
+                        {**r, "focus_status_label": focus_status_label(r.get("focus_status"))}
+                        for r in rows
+                    ]
                 tmp = csv_path.with_suffix(".csv.tmp")
                 with tmp.open("w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
                     writer.writeheader()
-                    writer.writerows(rows)
+                    writer.writerows(csv_rows)
                 tmp.replace(csv_path)
             zs = [r["reconstruction_z_mm"] for r in rows if r["reconstruction_z_mm"] is not None]
             metrics = {**agg, "frames": len(frames), "min_z_mm": min(zs, default=None),

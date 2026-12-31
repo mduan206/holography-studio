@@ -15,6 +15,82 @@ interface FocusCurvePanelProps {
   onParticlesMutated: (nextSelect?: ParticleRecord | null) => void;
 }
 
+interface FocusStatusBadgeMeta {
+  label: string;
+  bg: string;
+  border: string;
+  color: string;
+}
+
+const FOCUS_STATUS_META: Record<string, FocusStatusBadgeMeta> = {
+  accepted_consensus_tog: {
+    label: '共识精聚焦 (ToG+Dubois 一致)',
+    bg: '#E6F4E6',
+    border: '#81C784',
+    color: '#1B5E20',
+  },
+  accepted_dubois_override: {
+    label: '复场纠偏 (Dubois 否决跳峰)',
+    bg: '#E8F3FC',
+    border: '#64A6DF',
+    color: '#00457C',
+  },
+  accepted_complex_tog: {
+    label: '复场精聚焦 (ToG/GoG)',
+    bg: '#EFF8F0',
+    border: '#A5D6A7',
+    color: '#2E6B1F',
+  },
+  accepted_complex_dubois: {
+    label: '复场精聚焦 (Dubois)',
+    bg: '#F0F6FC',
+    border: '#8DB6DC',
+    color: '#005A9E',
+  },
+  flat_keep_coarse: {
+    label: '平峰保留粗深度',
+    bg: '#FFF8E1',
+    border: '#E3C36A',
+    color: '#8A5A00',
+  },
+  manual_refined: {
+    label: '手动框选复算',
+    bg: '#F3E8FF',
+    border: '#C084FC',
+    color: '#6B21A8',
+  },
+  accepted: {
+    label: '传统光强精聚焦',
+    bg: '#F5F5F5',
+    border: '#BDBDBD',
+    color: '#424242',
+  },
+  focus_without_contour: {
+    label: '已聚焦 (无有效轮廓)',
+    bg: '#FFF8E1',
+    border: '#E3C36A',
+    color: '#8A5A00',
+  },
+  board_consensus: {
+    label: '标定板统一焦面',
+    bg: '#F5F5F5',
+    border: '#BDBDBD',
+    color: '#424242',
+  },
+};
+
+function getFocusStatusMeta(status?: string | null): FocusStatusBadgeMeta | null {
+  if (!status) return null;
+  return (
+    FOCUS_STATUS_META[status] ?? {
+      label: status,
+      bg: '#F5F5F5',
+      border: '#CCCCCC',
+      color: '#404040',
+    }
+  );
+}
+
 function RoiPreview({ curve, focused = false }: { curve: FocusCurveResponse; focused?: boolean }) {
   const [x0, y0, x1, y1] = curve.roi_bbox_px;
   const width = x1 - x0;
@@ -76,6 +152,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [spanMm, setSpanMm] = useState(6.0);
+  const [focusMethod, setFocusMethod] = useState<'complex_algo004' | 'legacy'>('complex_algo004');
   const [subTab, setSubTab] = useState<'curve' | 'table'>('curve');
   const [onlyValid, setOnlyValid] = useState(true);
 
@@ -102,7 +179,14 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
     setLoading(true);
     setError(null);
     api
-      .focusCurve(jobId, selectedParticle.frame_index, selectedParticle.particle_id, spanMm, 0.25)
+      .focusCurve(
+        jobId,
+        selectedParticle.frame_index,
+        selectedParticle.particle_id,
+        spanMm,
+        focusMethod === 'legacy' ? 0.25 : 0.15,
+        focusMethod
+      )
       .then((res) => {
         if (!cancelled) setCurve(res);
       })
@@ -115,7 +199,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [jobId, selectedParticle, spanMm]);
+  }, [jobId, selectedParticle, spanMm, focusMethod]);
 
   // Render MATLAB-style pure-white boxed ECharts dual-axis focus curve
   useEffect(() => {
@@ -136,6 +220,44 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
     const nearestZLabel = curve.z_mm
       .reduce((a, b) => (Math.abs(b - curve.z_focus_mm) < Math.abs(a - curve.z_focus_mm) ? b : a))
       .toFixed(2);
+    const nearestPeakLabel = curve.z_mm
+      .reduce((a, b) => (Math.abs(b - curve.peak_z_mm) < Math.abs(a - curve.peak_z_mm) ? b : a))
+      .toFixed(2);
+    const isComplex = (curve.method ?? focusMethod) !== 'legacy';
+    const primaryName = isComplex ? 'Dubois (复场主峰)' : 'Focus Score (旧版)';
+    const secondaryName = isComplex ? 'ToG/GoG (稀疏度)' : 'Tenengrad (旧版)';
+    const markLines: Array<Record<string, unknown>> = [
+      {
+        xAxis: nearestZLabel,
+        lineStyle: { color: '#2E7D32', type: 'dashed', width: 1.5 },
+        label: {
+          position: 'insideEndTop',
+          formatter: `当前 z=${curve.z_focus_mm.toFixed(2)}`,
+          color: '#2E6B1F',
+          backgroundColor: 'rgba(255,255,255,0.92)',
+          borderColor: '#9CCB8C',
+          borderWidth: 1,
+          padding: [1, 4],
+          fontSize: 10,
+        },
+      },
+    ];
+    if (Math.abs(curve.peak_z_mm - curve.z_focus_mm) >= 0.15) {
+      markLines.push({
+        xAxis: nearestPeakLabel,
+        lineStyle: { color: '#D95319', type: 'dotted', width: 1.6 },
+        label: {
+          position: 'insideStartTop',
+          formatter: `Peak ${curve.peak_z_mm.toFixed(2)}`,
+          color: '#B43E0F',
+          backgroundColor: 'rgba(255,255,255,0.92)',
+          borderColor: '#F0B69C',
+          borderWidth: 1,
+          padding: [1, 4],
+          fontSize: 10,
+        },
+      });
+    }
 
     const option: echarts.EChartsOption = {
       backgroundColor: '#FFFFFF',
@@ -180,7 +302,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
       yAxis: [
         {
           type: 'value',
-          name: 'Focus',
+          name: isComplex ? 'Dubois' : 'Focus',
           nameTextStyle: { color: '#0072BD', fontSize: 9, fontWeight: 600 },
           axisLabel: { color: '#0072BD', fontSize: 9 },
           axisLine: { show: true, lineStyle: { color: '#262626', width: 1 } },
@@ -189,7 +311,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
         },
         {
           type: 'value',
-          name: 'Tenengrad',
+          name: isComplex ? 'ToG/GoG' : 'Tenengrad',
           nameTextStyle: { color: '#7E2F8E', fontSize: 9, fontWeight: 600 },
           axisLabel: { color: '#7E2F8E', fontSize: 9 },
           axisLine: { show: true, lineStyle: { color: '#262626', width: 1 } },
@@ -199,7 +321,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
       ],
       series: [
         {
-          name: 'Focus Score',
+          name: primaryName,
           type: 'line',
           yAxisIndex: 0,
           data: curve.focus_score,
@@ -211,22 +333,11 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
           markLine: {
             symbol: 'none',
             silent: true,
-            label: {
-              position: 'insideEndTop',
-              formatter: `z=${curve.z_focus_mm.toFixed(2)}`,
-              color: '#2E6B1F',
-              backgroundColor: 'rgba(255,255,255,0.92)',
-              borderColor: '#9CCB8C',
-              borderWidth: 1,
-              padding: [1, 4],
-              fontSize: 10,
-            },
-            lineStyle: { color: '#2E7D32', type: 'dashed', width: 1.5 },
-            data: [{ xAxis: nearestZLabel }],
+            data: markLines as never,
           },
         },
         {
-          name: 'Tenengrad',
+          name: secondaryName,
           type: 'line',
           yAxisIndex: 1,
           data: curve.tenengrad_score,
@@ -269,6 +380,7 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
         span_mm: Math.min(8, spanMm),
         step_mm: 0.05,
         auto_flag: true,
+        method: focusMethod,
       });
       setRecheckRes(res);
       onParticlesMutated(selectedParticle);
@@ -287,7 +399,10 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
         review_status: 'confirmed',
         apply_refined_z_mm: recheckRes.refined_z_mm,
         apply_refined_diameter_um: recheckRes.refined_diameter_um,
+        apply_refined_longest_diameter_um: recheckRes.refined_longest_diameter_um ?? null,
+        apply_refined_shortest_diameter_um: recheckRes.refined_shortest_diameter_um ?? null,
         apply_refined_circularity: recheckRes.refined_circularity,
+        apply_focus_status: recheckRes.focus_status ?? null,
       });
       setActionNotice(`已采纳 0.05 mm 加密复算结果 (z=${recheckRes.refined_z_mm.toFixed(2)} mm)，不满意可随时点击「撤销修改」恢复原值`);
       onJumpToZ(recheckRes.refined_z_mm);
@@ -383,7 +498,15 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
 
         {subTab === 'curve' && (
           <div className="flex items-center gap-1 self-center">
-            <span className="text-[11px] text-[#505050]">扫描半宽</span>
+            <select
+              value={focusMethod}
+              onChange={(e) => setFocusMethod(e.target.value as 'complex_algo004' | 'legacy')}
+              className="ml-select !h-5 text-[10px]"
+              title="切换单粒子聚焦曲线与 0.05mm 加密复查所用的物理评分器"
+            >
+              <option value="complex_algo004">复场 ALGO-004 v2</option>
+              <option value="legacy">旧版光强</option>
+            </select>
             <select
               value={spanMm}
               onChange={(e) => setSpanMm(Number(e.target.value))}
@@ -496,6 +619,35 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {(() => {
+                  const fsMeta = getFocusStatusMeta(selectedParticle.focus_status);
+                  if (!fsMeta) return null;
+                  const dz =
+                    selectedParticle.coarse_z_mm != null && selectedParticle.reconstruction_z_mm != null
+                      ? selectedParticle.reconstruction_z_mm - selectedParticle.coarse_z_mm
+                      : null;
+                  return (
+                    <div
+                      className="border-t px-2 py-1 text-[10px] flex items-center justify-between gap-1.5 flex-wrap"
+                      style={{ borderColor: '#E6E6E6', background: '#FAFAFA' }}
+                    >
+                      <span
+                        className="px-1.5 py-0.5 border font-semibold"
+                        style={{ background: fsMeta.bg, borderColor: fsMeta.border, color: fsMeta.color }}
+                        title={`精聚焦原始状态：${selectedParticle.focus_status}`}
+                      >
+                        {fsMeta.label}
+                      </span>
+                      <span className="font-mono-num text-[#505050]">
+                        {dz != null ? `Δz ${dz >= 0 ? '+' : ''}${dz.toFixed(2)} mm` : ''}
+                        {selectedParticle.focus_prominence != null
+                          ? `${dz != null ? ' · ' : ''}峰显 ${selectedParticle.focus_prominence.toFixed(2)}`
+                          : ''}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {(selectedParticle.large_review_triggered || selectedParticle.size_reason?.startsWith('soot_rejected')) && (() => {
                   const isRej = !selectedParticle.measurement_valid && selectedParticle.size_reason?.startsWith('soot_rejected');
@@ -615,11 +767,53 @@ export const FocusCurvePanel: React.FC<FocusCurvePanelProps> = ({
                     {/* Axial Focus Curve Chart (Pure White MATLAB Figure) */}
                     <div className="border bg-white" style={{ borderColor: 'var(--ml-line-strong)' }}>
                       <div className="ml-colhead justify-between font-mono-num">
-                        <span className="font-sans">轴向聚焦评分曲线 (点击跳转 Z)</span>
-                        <span className="font-normal text-[#005A9E]">
-                          Peak {curve.peak_z_mm.toFixed(2)} mm · {curve.compute_ms.toFixed(1)} ms
+                        <span className="font-sans flex items-center gap-1.5 min-w-0">
+                          <span className="truncate">
+                            {curve.method === 'legacy'
+                              ? '轴向聚焦曲线 (旧版光强 · 点击跳转 Z)'
+                              : '复数波前共识曲线 (ALGO-004 v2 · 点击跳转 Z)'}
+                          </span>
+                          {curve.method !== 'legacy' && curve.has_bg_eff_s2 && (
+                            <span
+                              className="px-1 text-[9px] border shrink-0"
+                              style={{ background: '#E8F3FC', borderColor: '#8DB6DC', color: '#00457C' }}
+                              title="已加载帧级 POD 同源背景 bg_eff_s2，与批处理 100% 同源"
+                            >
+                              POD同源
+                            </span>
+                          )}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => onJumpToZ(curve.peak_z_mm)}
+                          className="font-normal text-[#005A9E] hover:underline cursor-pointer shrink-0"
+                          title={
+                            curve.focus_status_label
+                              ? `当前曲线判定：${curve.focus_status_label}（点击直接跳转 Z 切片到主峰）`
+                              : '点击直接跳转 Z 切片到当前曲线主峰'
+                          }
+                        >
+                          Peak {curve.peak_z_mm.toFixed(2)} mm · {curve.compute_ms.toFixed(1)} ms
+                        </button>
                       </div>
+                      {curve.method !== 'legacy' && curve.focus_status && (() => {
+                        const cMeta = getFocusStatusMeta(curve.focus_status);
+                        if (!cMeta) return null;
+                        return (
+                          <div
+                            className="px-2 py-0.5 text-[10px] border-b flex items-center justify-between gap-2"
+                            style={{ borderColor: '#E6E6E6', background: '#FAFAFA' }}
+                          >
+                            <span style={{ color: cMeta.color }} className="font-medium">
+                              曲线判定：{cMeta.label}
+                            </span>
+                            <span className="font-mono-num text-[#666666]">
+                              {curve.dubois_peak_z_mm != null ? `Dub ${curve.dubois_peak_z_mm.toFixed(2)}` : ''}
+                              {curve.tog_peak_z_mm != null ? ` / ToG ${curve.tog_peak_z_mm.toFixed(2)} mm` : ''}
+                            </span>
+                          </div>
+                        );
+                      })()}
                       <div ref={chartDivRef} className="w-full h-56" />
                     </div>
 

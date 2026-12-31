@@ -43,6 +43,7 @@ class WarmModelRegistry:
             "alpha_static": None,
             "alpha_pod": None,
             "focus_attn": None,
+            "bg_eff_webp": None,
             "k_eff": None,
             "w_raw": None,
             "w_static": None,
@@ -168,6 +169,30 @@ class WarmModelRegistry:
                     pass
             return _hook
 
+        def _capture_bg_eff_s2(image_arr: np.ndarray, review_ctx: dict[str, Any] | None) -> None:
+            try:
+                import cv2
+                from complex_physical_focus_v2 import build_clean_transmittance_v2
+                bg_pod = review_ctx.get("bg_dn") if isinstance(review_ctx, dict) else None
+                alpha_s2 = review_ctx.get("alpha_pod_s2") if isinstance(review_ctx, dict) else None
+                _, bg_eff = build_clean_transmittance_v2(
+                    image_arr,
+                    bg_pod=bg_pod,
+                    alpha_pod_s2=alpha_s2,
+                    adaptive_dark=True,
+                    return_bg_eff=True,
+                )
+                # Full-res WebP Q=90 preserves pixel-sharp static fringes (~115 KB < 120 KB/frame)
+                # without 2x strided aliasing (which loses up to ~96 DN on laser dust fringes).
+                bg_u8 = np.clip(np.rint(bg_eff), 0.0, 255.0).astype(np.uint8)
+                ok, enc = cv2.imencode(".webp", bg_u8, [int(cv2.IMWRITE_WEBP_QUALITY), 90])
+                if ok:
+                    registry._latest_diag["bg_eff_webp"] = np.frombuffer(enc.tobytes(), dtype=np.uint8).copy()
+                else:
+                    registry._latest_diag["bg_eff_s2"] = bg_u8[::2, ::2].copy()
+            except Exception:
+                pass
+
         class WarmV4DualPGADetector(OrigV4PGA):
             def __init__(self, weights, device, group, magnification, images, context):
                 key = ("v4_dual_pga", str(Path(weights).resolve()), str(device))
@@ -207,6 +232,7 @@ class WarmModelRegistry:
                 if self.last_focus_attn_map is not None:
                     arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                     registry._latest_diag["focus_attn"] = arr
+                _capture_bg_eff_s2(image, self.last_review_context)
                 return out
 
         class WarmV4RawDetector(OrigV4Raw):
@@ -242,6 +268,7 @@ class WarmModelRegistry:
                 if self.last_focus_attn_map is not None:
                     arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                     registry._latest_diag["focus_attn"] = arr
+                _capture_bg_eff_s2(image, self.last_review_context)
                 return out
 
         class WarmB5Detector(OrigB5):
@@ -324,6 +351,7 @@ class WarmModelRegistry:
                     if self.last_focus_attn_map is not None:
                         arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                         registry._latest_diag["focus_attn"] = arr
+                    _capture_bg_eff_s2(image, self.last_review_context)
                     return out
 
             hb5.HoloResNetV5PhysDetector = WarmV5PhysDetector
@@ -376,6 +404,7 @@ class WarmModelRegistry:
                     if self.last_slot_weights_maps:
                         for sw_k, sw_arr in self.last_slot_weights_maps.items():
                             registry._latest_diag[sw_k] = sw_arr
+                    _capture_bg_eff_s2(image, self.last_review_context)
                     return out
 
             hb5.HoloResNetOrthoDualPGADetector = WarmOrthoDualPGADetector
@@ -423,6 +452,10 @@ class WarmModelRegistry:
                     if self.last_focus_attn_map is not None:
                         arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                         registry._latest_diag["focus_attn"] = arr
+                    if isinstance(self.last_review_context, dict) and self.last_review_context.get("alpha_pod_s2") is not None:
+                        a_arr = np.clip(self.last_review_context["alpha_pod_s2"], 0.0, 1.0)
+                        registry._latest_diag["alpha_pod"] = np.rint(a_arr * 255.0).astype(np.uint8)
+                    _capture_bg_eff_s2(image, self.last_review_context)
                     return out
 
             hb5.HoloResNetCleanPod4Detector = WarmCleanPod4Detector
@@ -494,6 +527,7 @@ class WarmModelRegistry:
                     if self.last_slot_weights_maps:
                         for dm_k, dm_arr in self.last_slot_weights_maps.items():
                             registry._latest_diag[dm_k] = dm_arr
+                    _capture_bg_eff_s2(image, self.last_review_context)
                     return out
 
             hb5.HoloResNetPlanBDetector = WarmPlanBDetector

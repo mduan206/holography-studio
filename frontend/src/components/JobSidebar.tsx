@@ -829,14 +829,14 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
                 <>
                   <label
                     className="ml-check"
-                    title="ALGO-004 无截断全幅复数波前级联精对焦 (A3c ToG/GoG → Dubois-Tenengrad，0–100 mm)：中位轴向误差降 3.4×，P90 降 7.3×"
+                    title="ALGO-004 v2 (ALGO-006) 无截断全幅复数波前物理共识精对焦 (ToG/GoG ↔ Dubois-Tenengrad，自适应暗火焰/翼窗/邻粒排斥，0–100 mm)"
                   >
                     <input
                       type="checkbox"
                       checked={complexPhysicalFocus}
                       onChange={(e) => setComplexPhysicalFocus(e.target.checked)}
                     />
-                    <span>复数波前级联精对焦 (ALGO-004 A3c · 0–100 mm)</span>
+                    <span>复数波前共识精对焦 (ALGO-004 v2 · 0–100 mm)</span>
                   </label>
                   <label
                     className="ml-check"

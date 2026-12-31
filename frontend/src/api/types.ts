@@ -183,7 +183,18 @@ export interface FocusCurveResponse {
   focus_score: number[];
   tenengrad_score: number[];
   min_intensity: number[];
+  im_energy?: number[];
+  contrast?: number[];
   peak_z_mm: number;
+  dubois_peak_z_mm?: number | null;
+  tog_peak_z_mm?: number | null;
+  focus_status?: string | null;
+  focus_status_label?: string | null;
+  phys_consistent?: boolean | null;
+  has_bg_eff_s2?: boolean | null;
+  method?: 'complex_algo004' | 'legacy';
+  primary_label?: string;
+  secondary_label?: string;
   compute_ms: number;
   roi_raw_base64_png: string;
   roi_focused_base64_png: string;
@@ -336,6 +347,13 @@ export interface ParticleRecheckResponse {
   step_mm: number;
   original_z_mm: number;
   refined_z_mm: number;
+  dubois_peak_z_mm?: number | null;
+  tog_peak_z_mm?: number | null;
+  focus_status?: string | null;
+  focus_status_label?: string | null;
+  phys_consistent?: boolean | null;
+  has_bg_eff_s2?: boolean | null;
+  method?: 'complex_algo004' | 'legacy';
   peak_score: number;
   peak_prominence: number;
   bg_median_dn: number;
@@ -346,6 +364,8 @@ export interface ParticleRecheckResponse {
   reasons: string[];
   refined_measurement_valid: boolean;
   refined_diameter_um: number | null;
+  refined_longest_diameter_um?: number | null;
+  refined_shortest_diameter_um?: number | null;
   refined_circularity: number | null;
   compute_ms: number;
 }

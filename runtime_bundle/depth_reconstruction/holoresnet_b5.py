@@ -513,11 +513,16 @@ class HoloResNetV5PhysDetector:
         attn_np = fg_full.detach().cpu().numpy().astype(np.float32, copy=False)
         gmaps = heads.get("gate_maps") or {}
         alpha_pod = gmaps.get("alpha_pod")
+        mad_s2_np = (
+            mad_t[:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
+            if mad_t is not None else None
+        )
         review_ctx = {
             "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
             "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
             "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
             "alpha_pod_s2": alpha_pod[0, 0].float().detach().cpu().numpy() if alpha_pod is not None else None,
+            "mad_s2": mad_s2_np,
             "bg_dn": p_bg_np,
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
@@ -585,8 +590,12 @@ class HoloResNetV5PhysDetector:
                         c_hi = c_hi[c_hi[:, 3] >= 50.0]
                     candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
                     self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
-                    # Keep high-band context (covers primary combustion plume) or fallback to low
-                    self.last_review_context = ctx_hi if len(c_hi) >= len(c_lo) else ctx_lo
+                    use_hi = len(c_hi) >= len(c_lo)
+                    self.last_review_context = {
+                        **(ctx_hi if use_hi else ctx_lo),
+                        "split_mm": 50.0,
+                        "bands": [ctx_lo, ctx_hi],
+                    }
                     used_range = [0.0, 100.0]
                 elif self.band_mode == "band_5cm":
                     inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
@@ -726,7 +735,11 @@ class _Train009V5BaseDetector:
                     candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
                     self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
                     use_hi = len(c_hi) >= len(c_lo)
-                    self.last_review_context = ctx_hi if use_hi else ctx_lo
+                    self.last_review_context = {
+                        **(ctx_hi if use_hi else ctx_lo),
+                        "split_mm": 50.0,
+                        "bands": [ctx_lo, ctx_hi],
+                    }
                     self.last_slot_weights_maps = sw_hi if use_hi else sw_lo
                     used_range = [0.0, 100.0]
                 elif self.band_mode == "band_5cm":
@@ -843,6 +856,7 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
         bg_in = {}
         spv_out = ppv_out = None
         p_bg_np = None
+        mad_s2_np = None
         if bg_bundle is not None:
             naive_bg, pod_bg, pod_rel, mad_t, neff_t = bg_bundle
             tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
@@ -881,6 +895,7 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
                 "pod_phys_s2": p_phys,
             }
             p_bg_np = p_bg[:height, :width].detach().cpu().numpy().astype(np.float32)
+            mad_s2_np = mad_t[:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
 
         check_stop()
         with torch.amp.autocast("cuda", dtype=self.dtype):
@@ -923,6 +938,7 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
             "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
             "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
             "alpha_pod_s2": alpha_pod[0, 0].float().detach().cpu().numpy() if alpha_pod is not None else None,
+            "mad_s2": mad_s2_np,
             "bg_dn": p_bg_np,
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
@@ -978,6 +994,8 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
         bg_in = {}
         ppv_out = None
         p_bg_np = None
+        pod_rel_s2_np = None
+        mad_s2_np = None
         if bg_bundle is not None:
             _naive_bg, pod_bg, pod_rel, _mad_t, _neff_t = bg_bundle
             tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
@@ -996,6 +1014,8 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
                 "pod_prop_cpx_s2": ppcpx.unsqueeze(0),
             }
             p_bg_np = p_bg[:height, :width].detach().cpu().numpy().astype(np.float32)
+            pod_rel_s2_np = p_rel[:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
+            mad_s2_np = _mad_t[:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
 
         check_stop()
         with torch.amp.autocast("cuda", dtype=self.dtype):
@@ -1018,7 +1038,8 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
             "cls_logits_20": heads["3d_20"][0, 0].float().detach().cpu().numpy(),
             "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
             "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
-            "alpha_pod_s2": None,
+            "alpha_pod_s2": pod_rel_s2_np,
+            "mad_s2": mad_s2_np,
             "bg_dn": p_bg_np,
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
@@ -1103,6 +1124,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         ppv_out = None
         bg_dn_np = None
         alpha_pod_s2_np = None
+        mad_s2_np = None
         diag_maps = None
 
         if bg_bundle is not None:
@@ -1137,6 +1159,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
             }
             bg_dn_np = bg_star[:height, :width].detach().cpu().numpy().astype(np.float32)
             alpha_pod_s2_np = a_s2[0, 0].float().detach().cpu().numpy()
+            mad_s2_np = bg_bundle["mad"][:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
             diag_maps = {
                 "alpha_pod": (a_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
                 "k_eff": ((k_eff_s2[0, 0].float() / 6.0).clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
@@ -1164,6 +1187,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
             "scale_20": heads["scale_20"][0, 0].float().detach().cpu().numpy(),
             "vote_fg_20": torch.sigmoid(heads["vote_20"][0, 0].float()).detach().cpu().numpy(),
             "alpha_pod_s2": alpha_pod_s2_np,
+            "mad_s2": mad_s2_np,
             "bg_dn": bg_dn_np,
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
@@ -1229,7 +1253,11 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                     candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
                     self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
                     use_hi = len(c_hi) >= len(c_lo)
-                    self.last_review_context = ctx_hi if use_hi else ctx_lo
+                    self.last_review_context = {
+                        **(ctx_hi if use_hi else ctx_lo),
+                        "split_mm": 50.0,
+                        "bands": [ctx_lo, ctx_hi],
+                    }
                     self.last_slot_weights_maps = dm_hi if use_hi else dm_lo
                     used_range = [0.0, 100.0]
                 elif self.band_mode == "band_5cm":

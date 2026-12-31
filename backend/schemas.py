@@ -62,7 +62,7 @@ class JobCreateRequest(BaseModel):
     high_fidelity_sizing: bool = Field(default=True, description="是否启用最高保真全幅角谱无截断定径（修复大景深黄框失效）")
     complex_physical_focus: bool = Field(
         default=True,
-        description="是否启用 ALGO-004 无截断全幅复数波前级联精对焦 (A3c: ToG/GoG → Dubois-Tenengrad，适用于 particles 模式)",
+        description="是否启用 ALGO-004 v2 (ALGO-006) 无截断全幅复数波前物理共识精对焦 (ToG/GoG ↔ Dubois-Tenengrad，适用于 particles 模式)",
     )
     morph_contour_sizing: bool = Field(
         default=True,
@@ -377,7 +377,10 @@ class ParticleReviewRequest(BaseModel):
     review_status: Literal["unreviewed", "confirmed", "flagged", "deleted"]
     apply_refined_z_mm: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
     apply_refined_diameter_um: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    apply_refined_longest_diameter_um: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    apply_refined_shortest_diameter_um: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     apply_refined_circularity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    apply_focus_status: str | None = None
 
 
 class ParticleUndoRequest(BaseModel):
@@ -453,6 +456,7 @@ class ParticleRecheckRequest(BaseModel):
     span_mm: float = Field(default=4.0, ge=0.5, le=20.0)
     step_mm: float = Field(default=0.05, ge=0.02, le=0.5)
     auto_flag: bool = True
+    method: Literal["complex_algo004", "legacy"] = "complex_algo004"
 
 
 class ManualRoiRecomputeRequest(BaseModel):
@@ -475,7 +479,18 @@ class FocusCurveResponse(BaseModel):
     focus_score: list[float]
     tenengrad_score: list[float]
     min_intensity: list[float]
+    im_energy: list[float] = Field(default_factory=list)
+    contrast: list[float] = Field(default_factory=list)
     peak_z_mm: float
+    dubois_peak_z_mm: float | None = None
+    tog_peak_z_mm: float | None = None
+    focus_status: str | None = None
+    focus_status_label: str | None = None
+    phys_consistent: bool | None = None
+    has_bg_eff_s2: bool | None = None
+    method: str = "complex_algo004"
+    primary_label: str = "Dubois-Tenengrad (复场主峰)"
+    secondary_label: str = "ToG/GoG (复场稀疏度)"
     compute_ms: float
     roi_raw_base64_png: str
     roi_focused_base64_png: str
