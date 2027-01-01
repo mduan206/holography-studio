@@ -86,8 +86,10 @@ def run_gate0_sha_and_ff05(device: torch.device) -> dict:
     assert rctx_pod4["mad_s2"].shape == (H // 2, W // 2), f"mad_s2 shape {rctx_pod4['mad_s2'].shape}"
     del det_pod4
 
-    # 2. stitch_2band FF-05: bands=[ctx_lo, ctx_hi] + split_mm=50.0
-    det_stitch = HoloResNetPlanBDetector(W_PLANB, device, "CF4", mag, imgs, imgs, v5_band_mode="stitch_2band")
+    # 2. stitch_2band FF-05: bands=[ctx_lo, ctx_hi] + split_mm=50.0 (explicitly bypass SW-Fix-1 native proxy)
+    det_stitch = HoloResNetPlanBDetector(
+        W_PLANB, device, "CF4", mag, imgs, imgs, v5_band_mode="stitch_2band", force_native_proxy=False
+    )
     c_st, _ = det_stitch.predict(f10, gray, lambda: None)
     rctx_st = det_stitch.last_review_context
     assert isinstance(rctx_st, dict), "stitch_2band missing review_ctx"

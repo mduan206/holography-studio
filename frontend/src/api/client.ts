@@ -363,7 +363,16 @@ export const api = {
   async fetchDiagnosticRaw(
     jobId: string,
     frameIndex: number,
-    mapName: 'alpha_pod' | 'alpha_static' | 'focus_attn' | 'k_eff' | 'w_raw' | 'w_static' | 'w_pod',
+    mapName:
+      | 'alpha_pod'
+      | 'alpha_static'
+      | 'focus_attn'
+      | 'k_eff'
+      | 'w_raw'
+      | 'w_static'
+      | 'w_pod'
+      | 'sheath_mov'
+      | 'sheath_l2',
     signal?: AbortSignal
   ): Promise<RawDiagResult> {
     const res = await fetch(

@@ -214,14 +214,23 @@ void fit_2d_bg_plane(
 }
 
 std::pair<int, int> snap_dark_seed(
-    const float* abs_map, const float* attn_patch, int ph, int pw, int pcx, int pcy, double pred_d_px
+    const float* abs_map, const float* attn_patch, int ph, int pw, int pcx, int pcy, double pred_d_px,
+    double max_r_snap = -1.0
 ) {
-    const double r_snap = std::max(3.5, std::min(std::min(ph, pw) * 0.32, 0.48 * std::max(pred_d_px, 5.0)));
+    double r_snap = std::max(3.5, std::min(std::min(ph, pw) * 0.32, 0.48 * std::max(pred_d_px, 5.0)));
+    double sig = std::max(3.0, 0.40 * std::max(pred_d_px, 5.0));
+    if (max_r_snap >= 0.0) {
+        r_snap = std::min(r_snap, max_r_snap);
+        if (r_snap <= 0.5) {
+            return {clamp_i(pcx, 0, pw - 1), clamp_i(pcy, 0, ph - 1)};
+        }
+        sig = std::max(2.0, std::min(sig, std::max(2.0, 0.85 * r_snap)));
+    }
     const double r2_max = r_snap * r_snap;
-    const double sig = std::max(3.0, 0.40 * std::max(pred_d_px, 5.0));
     const double inv_2sig2 = -0.5 / (sig * sig);
     double best = -1.0;
-    int bsx = pcx, bsy = pcy;
+    int bsx = clamp_i(pcx, 0, pw - 1);
+    int bsy = clamp_i(pcy, 0, ph - 1);
     const int r0 = std::max(0, pcy - static_cast<int>(std::ceil(r_snap)));
     const int r1 = std::min(ph - 1, pcy + static_cast<int>(std::ceil(r_snap)));
     const int c0 = std::max(0, pcx - static_cast<int>(std::ceil(r_snap)));
@@ -245,6 +254,34 @@ std::pair<int, int> snap_dark_seed(
         }
     }
     return {bsx, bsy};
+}
+
+bool has_interior_valley_cpp(
+    const float* abs_sm, int ph, int pw,
+    int sx, int sy, int nsx, int nsy,
+    double dist_snapped, double valley_ratio
+) {
+    const int n_pts = std::max(7, static_cast<int>(std::nearbyint(dist_snapped)));
+    const int i0 = std::max(1, static_cast<int>(std::floor(0.20 * static_cast<double>(n_pts - 1))));
+    const int i1 = std::min(n_pts - 1, static_cast<int>(std::ceil(0.80 * static_cast<double>(n_pts - 1))) + 1);
+    if (i1 <= i0) return true;
+    const double end_min = std::min(
+        static_cast<double>(abs_sm[static_cast<size_t>(sy) * pw + sx]),
+        static_cast<double>(abs_sm[static_cast<size_t>(nsy) * pw + nsx])
+    );
+    if (end_min <= 1e-6) return false;
+    double v_min = std::numeric_limits<double>::infinity();
+    const double inv_den = 1.0 / static_cast<double>(n_pts - 1);
+    const double dx = static_cast<double>(nsx - sx);
+    const double dy = static_cast<double>(nsy - sy);
+    for (int k = i0; k < i1; ++k) {
+        const double t = static_cast<double>(k) * inv_den;
+        const int xk = clamp_i(static_cast<int>(std::nearbyint(static_cast<double>(sx) + t * dx)), 0, pw - 1);
+        const int yk = clamp_i(static_cast<int>(std::nearbyint(static_cast<double>(sy) + t * dy)), 0, ph - 1);
+        const double v = static_cast<double>(abs_sm[static_cast<size_t>(yk) * pw + xk]);
+        if (v < v_min) v_min = v;
+    }
+    return v_min < valley_ratio * end_min;
 }
 
 // 4-connected exterior flood fill -> exact scipy.ndimage.binary_fill_holes
@@ -644,10 +681,12 @@ MorphResult segment_particle_complex_morph_cpp(
     double x_full, double y_full,
     double pred_d_px,
     double pitch,
-    const double* coplanar_xy, int n_coplanar,
+    const double* coplanar_xy, int n_coplanar, int cop_stride,
     bool include_bbox,
     bool focus_accepted,
-    double review_trigger_um
+    double review_trigger_um,
+    bool enable_ws_guard,
+    double valley_ratio
 ) {
     MorphResult empty_res;
     const int cx_full = static_cast<int>(std::nearbyint(x_full));
@@ -799,20 +838,69 @@ MorphResult segment_particle_complex_morph_cpp(
     if (touches_border(best_mask, ph, pw) && static_cast<double>(best_area) > 1.15 * area_max) return empty_res;
     if (static_cast<double>(best_area) > 1.35 * area_max) return empty_res;
 
-    // Coplanar watershed trigger check -> delegate rare split cases to Python cv2.watershed for 100% exactness
-    if (n_coplanar > 0) {
+    // Coplanar watershed trigger check with ALGO-007 D1-D4 4-layer guard in C++17/OpenMP.
+    // Only genuine touching-particle splits passing all 4 gates delegate to Python cv2.watershed.
+    int ws_blocked_d1 = 0;
+    int ws_blocked_d3 = 0;
+    int ws_blocked_d4 = 0;
+    if (n_coplanar > 0 && coplanar_xy != nullptr && (cop_stride == 2 || cop_stride == 3)) {
+        std::vector<uint8_t> mask_near;
+        if (enable_ws_guard) {
+            binary_dilate_cross(best_mask, mask_near, ph, pw, 3);
+        }
         for (int j = 0; j < n_coplanar; ++j) {
-            const int lx = static_cast<int>(std::nearbyint(coplanar_xy[2 * j])) - ox;
-            const int ly = static_cast<int>(std::nearbyint(coplanar_xy[2 * j + 1])) - oy;
-            if (lx >= 0 && lx < pw && ly >= 0 && ly < ph && std::hypot(lx - sx, ly - sy) >= 4.0) {
-                auto [nsx, nsy] = snap_dark_seed(abs_sm.data(), nullptr, ph, pw, lx, ly, dp * 0.8);
-                if (best_mask[static_cast<size_t>(nsy) * pw + nsx] && std::hypot(nsx - sx, nsy - sy) >= 4.0) {
-                    empty_res.needs_python_fallback = true;
-                    return empty_res;
+            const double nx = coplanar_xy[static_cast<size_t>(cop_stride) * j];
+            const double ny = coplanar_xy[static_cast<size_t>(cop_stride) * j + 1];
+            const double ndp_in = (cop_stride >= 3)
+                ? coplanar_xy[static_cast<size_t>(cop_stride) * j + 2]
+                : std::min(dp * 0.5, 16.0);
+            const int lx = static_cast<int>(std::nearbyint(nx)) - ox;
+            const int ly = static_cast<int>(std::nearbyint(ny)) - oy;
+            if (lx < 0 || lx >= pw || ly < 0 || ly >= ph) continue;
+            const double dist_orig = std::hypot(static_cast<double>(lx - sx), static_cast<double>(ly - sy));
+            if (dist_orig < 4.0) continue;
+
+            if (enable_ws_guard) {
+                // Gate D1: True adhesion pre-gate (neighbor origin in best_mask + 3 px cross dilation)
+                if (!mask_near[static_cast<size_t>(ly) * pw + lx]) {
+                    ++ws_blocked_d1;
+                    continue;
+                }
+                // Gate D2: Strictly bounded snap radius
+                const double ndp_eff = std::max(ndp_in, 4.0);
+                const double r_snap_n = std::min({0.35 * dist_orig, 0.45 * ndp_eff, 12.0});
+                auto [nsx, nsy] = snap_dark_seed(abs_sm.data(), nullptr, ph, pw, lx, ly, ndp_eff, r_snap_n);
+                if (!best_mask[static_cast<size_t>(nsy) * pw + nsx]) continue;
+                const double dist_snapped_self = std::hypot(static_cast<double>(nsx - sx), static_cast<double>(nsy - sy));
+                const double dist_snapped_orig = std::hypot(static_cast<double>(nsx - lx), static_cast<double>(nsy - ly));
+                // Gate D3: Perpendicular-bisector non-intrusion guard
+                if (dist_snapped_self < std::max(4.0, 0.55 * dist_orig) || dist_snapped_self <= dist_snapped_orig) {
+                    ++ws_blocked_d3;
+                    continue;
+                }
+                // Gate D4: Interior valley / saddle existence guard
+                if (!has_interior_valley_cpp(abs_sm.data(), ph, pw, sx, sy, nsx, nsy, dist_snapped_self, valley_ratio)) {
+                    ++ws_blocked_d4;
+                    continue;
+                }
+                // Passed all 4 gates -> delegate to Python cv2.watershed (Python will record stats)
+                MorphResult fb;
+                fb.needs_python_fallback = true;
+                return fb;
+            } else {
+                auto [nsx, nsy] = snap_dark_seed(abs_sm.data(), nullptr, ph, pw, lx, ly, dp * 0.8, -1.0);
+                if (best_mask[static_cast<size_t>(nsy) * pw + nsx] &&
+                    std::hypot(static_cast<double>(nsx - sx), static_cast<double>(nsy - sy)) >= 4.0) {
+                    MorphResult fb;
+                    fb.needs_python_fallback = true;
+                    return fb;
                 }
             }
         }
     }
+    empty_res.ws_blocked_d1 = ws_blocked_d1;
+    empty_res.ws_blocked_d3 = ws_blocked_d3;
+    empty_res.ws_blocked_d4 = ws_blocked_d4;
 
     auto finalize = [&](MorphResult mr, const std::vector<uint8_t>& m1x) -> MorphResult {
         if (!mr.valid) return empty_res;
@@ -823,6 +911,9 @@ MorphResult segment_particle_complex_morph_cpp(
             fb.needs_python_fallback = true;
             return fb;
         }
+        mr.ws_blocked_d1 = ws_blocked_d1;
+        mr.ws_blocked_d3 = ws_blocked_d3;
+        mr.ws_blocked_d4 = ws_blocked_d4;
         return mr;
     };
 

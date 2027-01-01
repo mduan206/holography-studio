@@ -20,7 +20,17 @@ import type { FrameSummary, ParticleRecord, RawDiagResult } from '../api/types';
 import { NumericInput } from './NumericInput';
 
 type BaseViewMode = 'zslice' | 'all_focus' | 'raw';
-type DiagOverlayMode = 'none' | 'alpha_pod' | 'alpha_static' | 'focus_attn' | 'k_eff' | 'w_raw' | 'w_static' | 'w_pod';
+type DiagOverlayMode =
+  | 'none'
+  | 'alpha_pod'
+  | 'alpha_static'
+  | 'focus_attn'
+  | 'k_eff'
+  | 'w_raw'
+  | 'w_static'
+  | 'w_pod'
+  | 'sheath_mov'
+  | 'sheath_l2';
 
 /** MATLAB-style axes margins around the image (room for tick labels). */
 const AX_PAD_X = 44;
@@ -170,8 +180,10 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
   const [diagStats, setDiagStats] = useState<RawDiagResult | null>(null);
 
   const [showBoxes, setShowBoxes] = useState(true);
+  const [tightContourBoxes, setTightContourBoxes] = useState(true);
   const [validOnlyBoxes, setValidOnlyBoxes] = useState(false);
   const [showSootRejected, setShowSootRejected] = useState(true);
+  const [showSuppressedAlgo007, setShowSuppressedAlgo007] = useState(false);
   const [highlightNearZ, setHighlightNearZ] = useState(true);
   const [gain, setGain] = useState(1.1);
   const [bias, setBias] = useState(0.0);
@@ -415,20 +427,52 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
     ctx.rect(ax0, ay0, ax1 - ax0, ay1 - ay0);
     ctx.clip();
 
+    const getDisplayBox = (p: ParticleRecord) => {
+      if (
+        tightContourBoxes &&
+        p.measurement_valid &&
+        p.contour_left_px != null &&
+        p.contour_top_px != null &&
+        p.contour_right_px != null &&
+        p.contour_bottom_px != null &&
+        p.contour_right_px > p.contour_left_px &&
+        p.contour_bottom_px > p.contour_top_px
+      ) {
+        const pad = 1;
+        return {
+          left: Math.max(0, p.contour_left_px - pad),
+          top: Math.max(0, p.contour_top_px - pad),
+          right: Math.min(imgSize.w, p.contour_right_px + pad),
+          bottom: Math.min(imgSize.h, p.contour_bottom_px + pad),
+        };
+      }
+      return {
+        left: p.box_left_px,
+        top: p.box_top_px,
+        right: p.box_right_px,
+        bottom: p.box_bottom_px,
+      };
+    };
+
     let selectedLabel: { x: number; y: number; text: string } | null = null;
     for (const p of particles) {
       if (p.confidence < minConfidence) continue;
       const isSootRej = !p.measurement_valid && (p.size_reason || '').startsWith('soot_rejected');
+      const isCoplanarDup = p.focus_status === 'suppressed_coplanar_duplicate';
+      const isShadowSupp = p.focus_status === 'suppressed_large_particle_shadow';
+      const isAlgo007Supp = isCoplanarDup || isShadowSupp;
       if (isSootRej && !showSootRejected) continue;
-      if (validOnlyBoxes && !p.measurement_valid && !(isSootRej && showSootRejected)) continue;
+      if (isAlgo007Supp && !showSuppressedAlgo007) continue;
+      if (validOnlyBoxes && !p.measurement_valid && !(isSootRej && showSootRejected) && !(isAlgo007Supp && showSuppressedAlgo007)) continue;
       const isSelected = selectedParticle?.particle_id === p.particle_id && selectedParticle?.frame_index === p.frame_index;
       const zDiff = p.reconstruction_z_mm != null ? Math.abs(p.reconstruction_z_mm - zMm) : 999;
       const nearZ = baseMode === 'zslice' && highlightNearZ && zDiff <= 1.5;
 
-      const x0 = imgLeft + p.box_left_px * pxScaleX;
-      const y0 = imgTop + p.box_top_px * pxScaleY;
-      const w = (p.box_right_px - p.box_left_px) * pxScaleX;
-      const h = (p.box_bottom_px - p.box_top_px) * pxScaleY;
+      const db = getDisplayBox(p);
+      const x0 = imgLeft + db.left * pxScaleX;
+      const y0 = imgTop + db.top * pxScaleY;
+      const w = (db.right - db.left) * pxScaleX;
+      const h = (db.bottom - db.top) * pxScaleY;
 
       if (isSelected) {
         ctx.strokeStyle = '#D95319';
@@ -441,8 +485,34 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
           y: y0,
           text: `#${p.particle_id}  z=${p.reconstruction_z_mm?.toFixed(2) ?? '?'} mm${
             p.apparent_equivalent_diameter_um ? `  D=${p.apparent_equivalent_diameter_um.toFixed(1)} μm` : ''
-          }${isSootRej ? '  [烟炱剔除]' : ''}`,
+          }${isSootRej ? '  [烟炱剔除]' : isCoplanarDup ? '  [重复合并]' : isShadowSupp ? '  [阴影剔除]' : ''}`,
         };
+      } else if (isCoplanarDup) {
+        // Subtle gold '+' marker for suppressed coplanar duplicate
+        const mx = x0 + w * 0.5;
+        const my = y0 + h * 0.5;
+        const arm = 5;
+        ctx.strokeStyle = 'rgba(217, 155, 16, 0.90)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(mx - arm, my);
+        ctx.lineTo(mx + arm, my);
+        ctx.moveTo(mx, my - arm);
+        ctx.lineTo(mx, my + arm);
+        ctx.stroke();
+      } else if (isShadowSupp) {
+        // Subtle magenta 'x' marker for suppressed large-particle defocus shadow
+        const mx = x0 + w * 0.5;
+        const my = y0 + h * 0.5;
+        const arm = 4.5;
+        ctx.strokeStyle = 'rgba(219, 39, 119, 0.88)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(mx - arm, my - arm);
+        ctx.lineTo(mx + arm, my + arm);
+        ctx.moveTo(mx + arm, my - arm);
+        ctx.lineTo(mx - arm, my + arm);
+        ctx.stroke();
       } else if (isSootRej) {
         ctx.strokeStyle = 'rgba(192, 38, 211, 0.85)';
         ctx.fillStyle = 'rgba(192, 38, 211, 0.08)';
@@ -526,6 +596,8 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
     selectedParticle,
     showBoxes,
     showSootRejected,
+    showSuppressedAlgo007,
+    tightContourBoxes,
     validOnlyBoxes,
     zMm,
   ]);
@@ -746,22 +818,42 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
     const wasMoved = draggingRef.current.moved;
     draggingRef.current.active = false;
     if (wasMoved) return;
-    // Pick nearest particle under cursor
+    // Pick nearest particle under cursor (using the same tight contour box shown on screen)
     const pt = screenToImage(e.clientX, e.clientY);
     if (!pt || particles.length === 0) return;
     let best: ParticleRecord | null = null;
-    let bestDist = 28;
+    let bestScore = Number.POSITIVE_INFINITY;
     for (const p of particles) {
       if (p.confidence < minConfidence) continue;
       const isSootRej = !p.measurement_valid && (p.size_reason || '').startsWith('soot_rejected');
+      const isAlgo007Supp =
+        p.focus_status === 'suppressed_coplanar_duplicate' || p.focus_status === 'suppressed_large_particle_shadow';
       if (isSootRej && !showSootRejected) continue;
-      if (validOnlyBoxes && !p.measurement_valid && !(isSootRej && showSootRejected)) continue;
-      const cx = (p.box_left_px + p.box_right_px) * 0.5;
-      const cy = (p.box_top_px + p.box_bottom_px) * 0.5;
-      const inside = pt.ix >= p.box_left_px - 6 && pt.ix <= p.box_right_px + 6 && pt.iy >= p.box_top_px - 6 && pt.iy <= p.box_bottom_px + 6;
+      if (isAlgo007Supp && !showSuppressedAlgo007) continue;
+      if (validOnlyBoxes && !p.measurement_valid && !(isSootRej && showSootRejected) && !(isAlgo007Supp && showSuppressedAlgo007)) continue;
+      const useContour =
+        tightContourBoxes &&
+        p.measurement_valid &&
+        p.contour_left_px != null &&
+        p.contour_top_px != null &&
+        p.contour_right_px != null &&
+        p.contour_bottom_px != null &&
+        p.contour_right_px > p.contour_left_px &&
+        p.contour_bottom_px > p.contour_top_px;
+      const bl = useContour ? p.contour_left_px! - 1 : p.box_left_px;
+      const bt = useContour ? p.contour_top_px! - 1 : p.box_top_px;
+      const br = useContour ? p.contour_right_px! + 1 : p.box_right_px;
+      const bb = useContour ? p.contour_bottom_px! + 1 : p.box_bottom_px;
+      const cx = (bl + br) * 0.5;
+      const cy = (bt + bb) * 0.5;
+      const inside = pt.ix >= bl - 6 && pt.ix <= br + 6 && pt.iy >= bt - 6 && pt.iy <= bb + 6;
       const d = Math.hypot(pt.ix - cx, pt.iy - cy);
-      if ((inside && d < bestDist + 24) || d < bestDist) {
-        bestDist = d;
+      if (!inside && d >= 28) continue;
+      // Prefer tighter boxes when nested inside a large box
+      const boxHalfSpan = 0.25 * ((br - bl) + (bb - bt));
+      const score = inside ? d + 0.12 * boxHalfSpan : d + 32;
+      if (score < bestScore) {
+        bestScore = score;
         best = p;
       }
     }
@@ -840,6 +932,12 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
                   <option value="w_raw" disabled={!availableDiags.includes('w_raw')}>
                     w_raw (Simplex 原始帧锚点权重)
                   </option>
+                  <option value="sheath_l2" disabled={!availableDiags.includes('sheath_l2')}>
+                    sheath_l2 (纹影焰鞘 · Layer 2 并集)
+                  </option>
+                  <option value="sheath_mov" disabled={!availableDiags.includes('sheath_mov')}>
+                    sheath_mov (纹影焰鞘 · Layer 1 运动态)
+                  </option>
                 </select>
               </div>
               <div className="flex items-center gap-1.5">
@@ -879,12 +977,33 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
                 <button onClick={() => setShowBoxes((v) => !v)} className={`ml-tool-sm ${showBoxes ? 'is-on' : ''}`}>
                   <Eye className="w-3.5 h-3.5 text-[#2E7D32]" />
                   <span>
-                    粒子框 ({particles.filter((p) => p.confidence >= minConfidence && (!validOnlyBoxes || p.measurement_valid)).length}/{particles.length})
+                    粒子框 (
+                    {
+                      particles.filter(
+                        (p) =>
+                          p.confidence >= minConfidence &&
+                          p.focus_status !== 'suppressed_coplanar_duplicate' &&
+                          p.focus_status !== 'suppressed_large_particle_shadow' &&
+                          (!validOnlyBoxes || p.measurement_valid)
+                      ).length
+                    }
+                    /{particles.length})
                   </span>
                 </button>
                 <label className="ml-check text-[11px]">
                   <input type="checkbox" checked={validOnlyBoxes} onChange={(e) => setValidOnlyBoxes(e.target.checked)} />
                   仅定径
+                </label>
+                <label
+                  className="ml-check text-[11px] text-[#005A9E]"
+                  title="开启时已定径颗粒紧贴 ALGO-005 实测轮廓绘制（自动消除模型先验框过宽/不贴合）；取消勾选可切回原始先验框对照"
+                >
+                  <input
+                    type="checkbox"
+                    checked={tightContourBoxes}
+                    onChange={(e) => setTightContourBoxes(e.target.checked)}
+                  />
+                  紧贴轮廓
                 </label>
                 {particles.some((p) => !p.measurement_valid && (p.size_reason || '').startsWith('soot_rejected')) && (
                   <label className="ml-check text-[11px] text-[#A21CAF]" title="叠加显示被 LP-SRV v2 复查剔除的烟炱大框（洋红虚线）">
@@ -894,6 +1013,31 @@ export const WebGL2HologramViewer: React.FC<WebGL2HologramViewerProps> = ({
                       onChange={(e) => setShowSootRejected(e.target.checked)}
                     />
                     烟炱剔除 ({particles.filter((p) => !p.measurement_valid && (p.size_reason || '').startsWith('soot_rejected')).length})
+                  </label>
+                )}
+                {particles.some(
+                  (p) =>
+                    p.focus_status === 'suppressed_coplanar_duplicate' ||
+                    p.focus_status === 'suppressed_large_particle_shadow'
+                ) && (
+                  <label
+                    className="ml-check text-[11px] text-[#B45309]"
+                    title="叠加显示 ALGO-007 自动去重/剔除标记：金色 + 为同平面重复轮廓合并，洋红 × 为大颗粒离焦阴影剔除"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={showSuppressedAlgo007}
+                      onChange={(e) => setShowSuppressedAlgo007(e.target.checked)}
+                    />
+                    去重/阴影 (
+                    {
+                      particles.filter(
+                        (p) =>
+                          p.focus_status === 'suppressed_coplanar_duplicate' ||
+                          p.focus_status === 'suppressed_large_particle_shadow'
+                      ).length
+                    }
+                    )
                   </label>
                 )}
               </div>

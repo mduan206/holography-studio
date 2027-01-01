@@ -636,19 +636,23 @@ def install_phase1_cpp_accelerators(*, fast_png_compress: bool = True):
     hybrid_physical_focus.scan_curves = scan_curves_fast
     hybrid_physical_focus.measure_at_focus = measure_at_focus_fast
 
-    # 3b. WP-SW-07: Fused CUDA ALGO-004 v2 + 32-thread C++17/OpenMP ALGO-005 S3 v2 (~13x speedup)
+    # 3b. WP-SW-07 + WP-SW-08: Fused CUDA ALGO-004 v2.1 + 32-thread C++17/OpenMP ALGO-005 S3 v2.1 (~13x speedup)
     try:
-        import complex_physical_focus_v2 as cpf2
         from core_cpp.gpu_complex_focus_v2 import (
             FastFullFrameComplexASM,
             search_and_measure_complex_focus_v2_fast,
         )
-        if not hasattr(cpf2, "_orig_FullFrameComplexASM"):
-            cpf2._orig_FullFrameComplexASM = cpf2.FullFrameComplexASM
-        if not hasattr(cpf2, "_orig_search_and_measure_complex_focus_v2"):
-            cpf2._orig_search_and_measure_complex_focus_v2 = cpf2.search_and_measure_complex_focus_v2
-        cpf2.FullFrameComplexASM = FastFullFrameComplexASM
-        cpf2.search_and_measure_complex_focus_v2 = search_and_measure_complex_focus_v2_fast
+        for mod_name in ("complex_physical_focus_v2p1", "complex_physical_focus_v2"):
+            try:
+                cpf_mod = __import__(mod_name)
+            except Exception:
+                continue
+            if not hasattr(cpf_mod, "_orig_FullFrameComplexASM"):
+                cpf_mod._orig_FullFrameComplexASM = cpf_mod.FullFrameComplexASM
+            if not hasattr(cpf_mod, "_orig_search_and_measure_complex_focus_v2"):
+                cpf_mod._orig_search_and_measure_complex_focus_v2 = cpf_mod.search_and_measure_complex_focus_v2
+            cpf_mod.FullFrameComplexASM = FastFullFrameComplexASM
+            cpf_mod.search_and_measure_complex_focus_v2 = search_and_measure_complex_focus_v2_fast
     except Exception:
         pass
 

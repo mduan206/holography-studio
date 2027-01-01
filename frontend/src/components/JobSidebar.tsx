@@ -108,7 +108,7 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
 
   const [jobName, setJobName] = useState('');
   const [pipeline, setPipeline] = useState('planb_selective_sup');
-  const [v5BandMode, setV5BandMode] = useState<'full100' | 'native' | 'band_5cm' | 'stitch_2band'>('full100');
+  const [v5BandMode, setV5BandMode] = useState<'auto' | 'native' | 'full100' | 'band_5cm' | 'stitch_2band'>('auto');
   const [v5ZMin, setV5ZMin] = useState(30);
   const [v5ZMax, setV5ZMax] = useState(80);
   const [optics, setOptics] = useState('CF4');
@@ -687,15 +687,28 @@ export const JobSidebar: React.FC<JobSidebarProps> = ({
                     <label className="ml-label !text-[#00457C]">v5 / TRAIN-010 深度工作带 (Depth Band)</label>
                     <select
                       value={v5BandMode}
-                      onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'native' | 'band_5cm' | 'stitch_2band')}
+                      onChange={(e) => setV5BandMode(e.target.value as 'auto' | 'native' | 'full100' | 'band_5cm' | 'stitch_2band')}
                       className="ml-select w-full"
                     >
-                      <option value="full100">全量 0–100 mm（常规推荐）</option>
+                      <option value="auto">自动原生最佳带（推荐 · TRAIN-010 原生带 / v5 Phys 全量带）</option>
                       <option value="native">倍率原生训练带（CF2/3:0–100 · CF4:0–80 · CF5:0–30 mm）</option>
-                      <option value="band_5cm">可平移 5 cm 加密带（dz=0.25mm · 精度翻倍）</option>
-                      <option value="stitch_2band">双 5 cm 拼接 0–100 mm（高倍率/低亮极致）</option>
+                      <option value="full100">全量 0–100 mm（TRAIN-010 自动原生带防 OOD）</option>
+                      <option value="band_5cm">自定义子带筛选（TRAIN-010 原生带推理 + 精确裁剪；v5 Phys 5cm 加密）</option>
+                      <option value="stitch_2band">双 5 cm 拼接（v5 Phys 原生支持；TRAIN-010 自动单次原生带 2× 加速）</option>
                     </select>
                   </div>
+                  {pipeline !== 'holoresnet_v5_phys' &&
+                    v5BandMode === 'band_5cm' &&
+                    ((optics === 'CF4' && v5ZMax > 80) || (optics === 'CF5' && v5ZMax > 30)) && (
+                      <div
+                        className="px-1.5 py-1 border text-[10px] leading-snug space-y-1"
+                        style={{ background: '#FFF6DC', borderColor: '#E3C36A', color: '#8A5A00' }}
+                      >
+                        <div>
+                          ⚠ 当前倍率 {optics} 的 TRAIN-009/010 原生训练带上限为 {optics === 'CF4' ? '80' : '30'} mm，超出该上限的远场颗粒建议切换至 HoloResNet v5 Phys 推理。
+                        </div>
+                      </div>
+                    )}
                   {v5BandMode === 'band_5cm' && (
                     <div className="space-y-1">
                       <div className="grid grid-cols-2 gap-1.5">

@@ -90,7 +90,7 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
   const [suiteName, setSuiteName] = useState<string>('');
   const [selectedModels, setSelectedModels] = useState<string[]>(['planb_selective_sup', 'clean_pod4', 'ortho_dual_pga']);
   const [focusMode, setFocusMode] = useState<'learned' | 'particles'>('learned');
-  const [v5BandMode, setV5BandMode] = useState<'full100' | 'native' | 'band_5cm' | 'stitch_2band'>('full100');
+  const [v5BandMode, setV5BandMode] = useState<'auto' | 'native' | 'full100' | 'band_5cm' | 'stitch_2band'>('auto');
   const [v5ZMin, setV5ZMin] = useState<number>(30);
   const [v5ZMax, setV5ZMax] = useState<number>(80);
   const [substrateMode, setSubstrateMode] = useState<string>('auto');
@@ -775,13 +775,14 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
                     <label className="ml-label">深度工作带 (Depth Band)</label>
                     <select
                       value={v5BandMode}
-                      onChange={(e) => setV5BandMode(e.target.value as 'full100' | 'native' | 'band_5cm' | 'stitch_2band')}
+                      onChange={(e) => setV5BandMode(e.target.value as 'auto' | 'native' | 'full100' | 'band_5cm' | 'stitch_2band')}
                       className="ml-select w-full"
                     >
-                      <option value="full100">全量 0–100 mm</option>
-                      <option value="native">倍率原生训练带</option>
-                      <option value="band_5cm">可平移 5 cm 加密带</option>
-                      <option value="stitch_2band">双 5 cm 拼接 0–100 mm</option>
+                      <option value="auto">自动原生最佳带（推荐 · TRAIN-010 原生 / v5Phys 全量）</option>
+                      <option value="native">倍率原生训练带（CF4:0–80 · CF5:0–30）</option>
+                      <option value="full100">全量 0–100 mm（TRAIN-010 自动原生带）</option>
+                      <option value="band_5cm">自定义子带筛选（原生推理+精准裁剪）</option>
+                      <option value="stitch_2band">双 5 cm 拼接（v5Phys 原生 / TRAIN-010 2× 原生）</option>
                     </select>
                   </div>
                   <div>
@@ -794,6 +795,16 @@ export const BatchSuitePanel: React.FC<BatchSuitePanelProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {v5BandMode === 'band_5cm' &&
+                  selectedModels.some((m) => m !== 'holoresnet_v5_phys') && (
+                    <div
+                      className="px-2 py-1.5 border text-[10px] leading-snug"
+                      style={{ background: '#EEF5FC', borderColor: '#B8D3EA', color: '#00457C' }}
+                    >
+                      ℹ TRAIN-009/010 模型在自定义子带下将自动使用原生满幅带推理并按 [z_min, z_max] 精确裁剪（避免 OOD 尺度框放大，且速度提升 2×）。若需探测 CF4 &gt; 80 mm 或 CF5 &gt; 30 mm 远场，请包含 v5 Phys。
+                    </div>
+                  )}
 
                 {v5BandMode === 'band_5cm' && (
                   <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#F5F9FD] border border-[#B8D3EA]">

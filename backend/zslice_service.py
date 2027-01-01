@@ -122,7 +122,7 @@ class ZSliceService:
                 return entry
 
         import torch
-        from complex_physical_focus_v2 import FullFrameComplexASM, build_clean_transmittance_v2
+        from complex_physical_focus_v2p1 import FullFrameComplexASM, build_clean_transmittance_v2
         from pod_attention_inference import read_gray
 
         raw_gray = read_gray(image_path)
@@ -197,11 +197,24 @@ class ZSliceService:
                 zc = p.get("reconstruction_z_mm")
             if zc is None:
                 continue
-            cx = 0.5 * (float(p["box_left_px"]) + float(p["box_right_px"]))
-            cy = 0.5 * (float(p["box_top_px"]) + float(p["box_bottom_px"]))
+            cx = (
+                float(p["detection_x_px"])
+                if p.get("detection_x_px") is not None
+                else 0.5 * (float(p["box_left_px"]) + float(p["box_right_px"]))
+            )
+            cy = (
+                float(p["detection_row_px_from_top"])
+                if p.get("detection_row_px_from_top") is not None
+                else 0.5 * (float(p["box_top_px"]) + float(p["box_bottom_px"]))
+            )
             bw = max(4.0, float(p["box_right_px"]) - float(p["box_left_px"]))
             bh = max(4.0, float(p["box_bottom_px"]) - float(p["box_top_px"]))
-            rows.append((cx, cy, float(zc), float(p.get("confidence") or 0.0), max(bw, bh)))
+            dp_nb = (
+                float(p["prior_diameter_px"])
+                if p.get("prior_diameter_px") is not None and float(p["prior_diameter_px"]) >= 3.5
+                else max(bw, bh)
+            )
+            rows.append((cx, cy, float(zc), float(p.get("confidence") or 0.0), dp_nb))
         if not rows:
             return None
         return np.asarray(rows, dtype=np.float64)
@@ -257,7 +270,7 @@ class ZSliceService:
         pitch: float,
     ) -> dict[str, Any] | None:
         import core_cpp
-        from morph_contour_sizing import segment_particle_complex_morph
+        from morph_contour_sizing_v2 import segment_particle_complex_morph
 
         re_host = f_hw.real.detach().cpu().numpy()
         im_host = f_hw.imag.detach().cpu().numpy()
@@ -279,6 +292,7 @@ class ZSliceService:
                 include_bbox=True,
                 focus_accepted=True,
                 return_review_body=False,
+                enable_ws_guard=True,
             )
             if c_dict is not None:
                 contour = c_dict
@@ -527,10 +541,30 @@ class ZSliceService:
             ],
             dtype=np.float32,
         )
-        cx = 0.5 * (box[0] + box[2])
-        cy = 0.5 * (box[1] + box[3])
+        cx = (
+            float(particle["detection_x_px"])
+            if particle.get("detection_x_px") is not None
+            else 0.5 * (box[0] + box[2])
+        )
+        cy = (
+            float(particle["detection_row_px_from_top"])
+            if particle.get("detection_row_px_from_top") is not None
+            else 0.5 * (box[1] + box[3])
+        )
         bw = max(4.0, box[2] - box[0])
         bh = max(4.0, box[3] - box[1])
+        # Guard historical giant prior boxes (>60 px & >2x measured contour) in interactive ROI/scoring
+        if (
+            particle.get("measurement_valid")
+            and particle.get("contour_left_px") is not None
+            and particle.get("contour_right_px") is not None
+            and particle.get("contour_top_px") is not None
+            and particle.get("contour_bottom_px") is not None
+        ):
+            cw = max(4.0, float(particle["contour_right_px"]) - float(particle["contour_left_px"]))
+            ch = max(4.0, float(particle["contour_bottom_px"]) - float(particle["contour_top_px"]))
+            if max(bw, bh) > 60.0 and max(bw, bh) > 2.0 * max(cw, ch):
+                bw, bh = cw + 3.0, ch + 3.0
         half_roi = int(max(32, min(160, round(max(bw, bh, 8.0) * 1.8))))
 
         def _b64_png(arr_u8: np.ndarray) -> str:
@@ -540,9 +574,9 @@ class ZSliceService:
 
         if method != "legacy":
             import torch
-            from complex_physical_focus_v2 import FocusV2Config, score_single_particle_curve_v2
+            from complex_physical_focus_v2p1 import FocusV2Config, score_single_particle_curve_v2
 
-            step_v2 = min(0.25, step)
+            step_v2 = min(0.10, step)
             z_grid = self._build_uniform_z_grid(z_focus, lo, hi, step_v2)
 
             centry = self._get_complex_entry(
@@ -554,7 +588,12 @@ class ZSliceService:
             x1 = min(W, int(round(cx)) + half_roi)
             y1 = min(H, int(round(cy)) + half_roi)
 
-            dp_est = float(max(bw, bh))
+            dp_raw = (
+                float(particle["prior_diameter_px"])
+                if particle.get("prior_diameter_px") is not None and float(particle["prior_diameter_px"]) >= 3.5
+                else float(max(bw, bh))
+            )
+            dp_est = min(dp_raw, min(120.0, 500.0 / max(centry.pitch_um, 1.0)))
             if dp_est < 4.0 and particle.get("apparent_equivalent_diameter_um") and centry.pitch_um > 0:
                 dp_est = max(4.0, float(particle["apparent_equivalent_diameter_um"]) / centry.pitch_um)
             attn_full = self._load_frame_attention_map(frame_dir, H, W)
@@ -573,7 +612,7 @@ class ZSliceService:
                 attention_map=attn_full,
                 review_ctx=None,
                 all_neighbors=all_nb,
-                cfg=FocusV2Config.v5_full_v2(),
+                cfg=FocusV2Config.algo007_full(),
                 batch_size=8,
             )
 
@@ -747,15 +786,23 @@ class ZSliceService:
             ],
             dtype=np.float32,
         )
-        cx = 0.5 * (box[0] + box[2])
-        cy = 0.5 * (box[1] + box[3])
+        cx = (
+            float(particle["detection_x_px"])
+            if particle.get("detection_x_px") is not None
+            else 0.5 * (box[0] + box[2])
+        )
+        cy = (
+            float(particle["detection_row_px_from_top"])
+            if particle.get("detection_row_px_from_top") is not None
+            else 0.5 * (box[1] + box[3])
+        )
         bw = max(4.0, box[2] - box[0])
         bh = max(4.0, box[3] - box[1])
         seed_span = float(max(bw, bh))
 
         if method != "legacy":
             import torch
-            from complex_physical_focus_v2 import FocusV2Config, score_single_particle_curve_v2
+            from complex_physical_focus_v2p1 import FocusV2Config, score_single_particle_curve_v2
 
             z_grid = self._build_uniform_z_grid(z_cur, lo, hi, step)
             centry = self._get_complex_entry(
@@ -763,7 +810,12 @@ class ZSliceService:
             )
             H, W = centry.height, centry.width
             pitch = centry.pitch_um
-            dp_est = seed_span
+            dp_raw = (
+                float(particle["prior_diameter_px"])
+                if particle.get("prior_diameter_px") is not None and float(particle["prior_diameter_px"]) >= 3.5
+                else seed_span
+            )
+            dp_est = min(dp_raw, min(120.0, 500.0 / max(pitch, 1.0)))
             if dp_est < 4.0 and particle.get("apparent_equivalent_diameter_um") and pitch > 0:
                 dp_est = max(4.0, float(particle["apparent_equivalent_diameter_um"]) / pitch)
             attn_full = self._load_frame_attention_map(frame_dir, H, W)
@@ -782,7 +834,7 @@ class ZSliceService:
                 attention_map=attn_full,
                 review_ctx=None,
                 all_neighbors=all_nb,
-                cfg=FocusV2Config.v5_full_v2(),
+                cfg=FocusV2Config.algo007_full(),
                 batch_size=8,
             )
 
@@ -1017,7 +1069,7 @@ class ZSliceService:
     ) -> dict[str, Any]:
         """Dense GPU ALGO-004 v2 `score_single_particle_curve_v2` autofocus + ALGO-005 sizing inside a manual ROI box."""
         import torch
-        from complex_physical_focus_v2 import FocusV2Config, score_single_particle_curve_v2
+        from complex_physical_focus_v2p1 import FocusV2Config, score_single_particle_curve_v2
 
         t0 = time.perf_counter()
         centry = self._get_complex_entry(
@@ -1063,7 +1115,7 @@ class ZSliceService:
             attention_map=attn_full,
             review_ctx=None,
             all_neighbors=all_nb,
-            cfg=FocusV2Config.v5_full_v2(),
+            cfg=FocusV2Config.algo007_full(),
             batch_size=8,
         )
         best_z = float(res["peak_z_mm"])

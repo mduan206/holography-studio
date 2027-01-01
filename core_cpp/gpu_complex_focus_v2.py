@@ -25,7 +25,7 @@ import cupy as cp
 import numpy as np
 import torch
 
-import complex_physical_focus_v2 as cpf2
+import complex_physical_focus_v2p1 as cpf2
 from hybrid_physical_focus import FocusResult
 
 _ASM_TRANSFER_KERNEL = cp.RawKernel(
@@ -855,15 +855,19 @@ def _run_pass_batched_gpu(
 
 
 def _segment_one_morph_cropped(args):
-    """Run exact `ALGO-005 S3 v2` on a GPU-cropped local ROI with exact full-frame coordinate restoration."""
+    """Run exact `ALGO-005 S3 v2.1` on a GPU-cropped local ROI with exact full-frame coordinate restoration."""
     (
         i, re_crop, im_crop, attn_crop, x0, y0, full_h, full_w,
         cx_f, cy_f, dp, pitch, coplanar, focus_accepted, review_trigger_um,
+        enable_ws_guard, ws_stats_acc,
     ) = args
-    from morph_contour_sizing import segment_particle_complex_morph
+    from morph_contour_sizing_v2 import segment_particle_complex_morph
 
     int_crop = (re_crop * re_crop + im_crop * im_crop).astype(np.float32)
-    loc_coplanar = [(nx - x0, ny - y0) for (nx, ny) in coplanar]
+    loc_coplanar = [
+        (pt[0] - x0, pt[1] - y0, pt[2]) if len(pt) >= 3 else (pt[0] - x0, pt[1] - y0)
+        for pt in coplanar
+    ]
     c_dict, rev_body = segment_particle_complex_morph(
         int_crop,
         re_crop,
@@ -878,6 +882,8 @@ def _segment_one_morph_cropped(args):
         focus_accepted=focus_accepted,
         return_review_body=True,
         review_trigger_um=review_trigger_um,
+        enable_ws_guard=bool(enable_ws_guard),
+        debug_ws_stats=ws_stats_acc,
     )
     if c_dict is not None:
         c_dict["centroid_x_px"] = float(c_dict["centroid_x_px"]) + x0
@@ -933,10 +939,11 @@ def search_and_measure_complex_focus_v2_fast(
     return_review_bodies: bool = False,
     return_diagnostics: bool = False,
 ):
-    """Fused-CUDA + parallel-ALGO-005 drop-in replacement for `search_and_measure_complex_focus_v2`."""
+    """Fused-CUDA + 32-thread C++17/OpenMP drop-in replacement for `search_and_measure_complex_focus_v2` (ALGO-007 v2.2)."""
     device = torch.device(device)
     if device.type != "cuda":
-        return cpf2.search_and_measure_complex_focus_v2(
+        orig_fn = getattr(cpf2, "_orig_search_and_measure_complex_focus_v2", cpf2.search_and_measure_complex_focus_v2)
+        return orig_fn(
             gray, centers, confidence, depth_priors, pitch, options, direction, device, check_stop,
             cfg=cfg, review_ctx=review_ctx, attention_map=attention_map, all_neighbors=all_neighbors,
             batch_size=int(batch_size or 8), use_morph_segmenter=use_morph_segmenter,
@@ -952,12 +959,24 @@ def search_and_measure_complex_focus_v2_fast(
     )
 
     cfg = cfg or cpf2.FocusV2Config.v5_full_v2()
+    use_floor_scale = bool(getattr(cfg, "use_floor_scale_lookup", False))
+    apply_phys_cap = bool(getattr(cfg, "apply_phys_scale_cap", False))
+    near_cam_guard = bool(getattr(cfg, "near_cam_lo_guard", False))
+    enable_ws_guard = bool(getattr(cfg, "enable_ws_guard", False))
+    enable_coplanar_dedup = bool(getattr(cfg, "enable_coplanar_dedup", False))
+    enable_shadow_suppress = bool(getattr(cfg, "enable_shadow_suppress", False))
+
     centers = np.asarray(centers, dtype=np.float64)
     depths = np.asarray(depth_priors, dtype=np.float64)
     n = len(centers)
     start_mm = float(options.get("start_mm", 0.0))
     stop_mm = float(options.get("stop_mm", 100.0))
-    pred_d = cpf2.decode_scale_priors_v2(centers, depths, review_ctx)
+    pred_d = cpf2.decode_scale_priors_v2(
+        centers, depths, review_ctx,
+        pitch_um=float(pitch),
+        use_floor=use_floor_scale,
+        apply_phys_cap=apply_phys_cap,
+    )
     boxes = np.column_stack((
         centers[:, 0] - pred_d / 2.0, centers[:, 1] - pred_d / 2.0,
         centers[:, 0] + pred_d / 2.0, centers[:, 1] + pred_d / 2.0,
@@ -983,6 +1002,12 @@ def search_and_measure_complex_focus_v2_fast(
         at_cb_tog=0,
         phys_consistent_count=0,
         neighbors_excluded_total=0,
+        coplanar_dedup_suppressed=0,
+        shadow_suppressed=0,
+        ws_blocked_d1_outside=0,
+        ws_blocked_d3_bisector=0,
+        ws_blocked_d4_no_valley=0,
+        ws_accepted_neigh=0,
         board_z_mm=None,
         board_status=None,
         flow_damping=0.0,
@@ -1051,8 +1076,12 @@ def search_and_measure_complex_focus_v2_fast(
         coax_hi = min(stop_mm, float(all_win[i, 1]))
         lo = max(coax_lo, z_c - half_w)
         hi = min(coax_hi, z_c + half_w)
+        if near_cam_guard and z_c >= 2.0:
+            lo = max(lo, 1.0)
+            coax_lo = max(coax_lo, 1.0)
         if hi - lo < 0.6:
-            lo, hi = max(start_mm, z_c - 0.5), min(stop_mm, z_c + 0.5)
+            lo = max(1.0 if (near_cam_guard and z_c >= 2.0) else start_mm, z_c - 0.5)
+            hi = min(stop_mm, z_c + 0.5)
         rad = max(24, min(96, int(math.ceil(2.4 * max(dp, 6.0)))))
 
         z_cs[i] = z_c
@@ -1226,7 +1255,7 @@ def search_and_measure_complex_focus_v2_fast(
 
         cpp_items = []
         raw_meta = []
-        empty_cop = np.empty((0, 2), dtype=np.float64)
+        empty_cop = np.empty((0, 3 if enable_ws_guard else 2), dtype=np.float64)
         for chunk, fields_bhw in asm.propagate_batches_gpu(
             list(size_req.keys()), direction=direction, batch_size=eff_bs, check_stop=check_stop
         ):
@@ -1247,12 +1276,21 @@ def search_and_measure_complex_focus_v2_fast(
                     im_crop = np.ascontiguousarray(roi_c.imag, dtype=np.float32)
                     attn_crop = np.ascontiguousarray(attn_src[y0:y1, x0:x1], dtype=np.float32)
                     zi = z_all_arr[i]
-                    coplanar = [
-                        (float(centers[j, 0]), float(centers[j, 1]))
-                        for j in range(n) if j != i and abs(z_all_arr[j] - zi) <= 3.0
-                    ]
-                    cop_arr = np.asarray(coplanar, dtype=np.float64) if coplanar else empty_cop
                     focus_acc = bool(results[i].status != "flat_keep_coarse")
+                    if enable_ws_guard:
+                        coplanar = [
+                            (float(centers[j, 0]), float(centers[j, 1]), float(pred_d[j]))
+                            for j in range(n)
+                            if j != i
+                            and abs(z_all_arr[j] - zi) <= 3.0
+                            and (not focus_acc or results[j].status != "flat_keep_coarse")
+                        ]
+                    else:
+                        coplanar = [
+                            (float(centers[j, 0]), float(centers[j, 1]))
+                            for j in range(n) if j != i and abs(z_all_arr[j] - zi) <= 3.0
+                        ]
+                    cop_arr = np.asarray(coplanar, dtype=np.float64) if coplanar else empty_cop
                     cpp_items.append((
                         re_crop, im_crop, attn_crop, x0, y0, cx_f, cy_f, dp, cop_arr, focus_acc
                     ))
@@ -1260,10 +1298,19 @@ def search_and_measure_complex_focus_v2_fast(
                         i, re_crop, im_crop, attn_crop, x0, y0, cx_f, cy_f, dp, coplanar, focus_acc
                     ))
 
+        ws_stats_acc: Dict[str, int] = {}
         if cpp_items:
-            cpp_res, fb_idxs = core_cpp.batch_complex_morph_sizing(
-                cpp_items, (h, w), float(pitch), include_bbox=True, review_trigger_um=float(review_trigger_um)
+            cpp_res, fb_idxs, cpp_ws = core_cpp.batch_complex_morph_sizing(
+                cpp_items,
+                (h, w),
+                float(pitch),
+                include_bbox=True,
+                review_trigger_um=float(review_trigger_um),
+                enable_ws_guard=enable_ws_guard,
+                return_ws_stats=True,
             )
+            for k, v in cpp_ws.items():
+                ws_stats_acc[k] = ws_stats_acc.get(k, 0) + int(v)
             for pos, c_dict in enumerate(cpp_res):
                 contours[raw_meta[pos][0]] = c_dict
             for pos in fb_idxs:
@@ -1271,10 +1318,15 @@ def search_and_measure_complex_focus_v2_fast(
                 _, c_dict, rev_body = _segment_one_morph_cropped((
                     i, re_c, im_c, att_c, x0, y0, h, w,
                     cx_f, cy_f, dp, float(pitch), coplanar, focus_acc, float(review_trigger_um),
+                    enable_ws_guard, ws_stats_acc,
                 ))
                 contours[i] = c_dict
                 if rev_body is not None:
                     review_bodies[i + 1] = rev_body
+        summary["ws_blocked_d1_outside"] = int(ws_stats_acc.get("blocked_d1_outside", 0))
+        summary["ws_blocked_d3_bisector"] = int(ws_stats_acc.get("blocked_d3_bisector", 0))
+        summary["ws_blocked_d4_no_valley"] = int(ws_stats_acc.get("blocked_d4_no_valley", 0))
+        summary["ws_accepted_neigh"] = int(ws_stats_acc.get("accepted_ws_neigh", 0))
     else:
         import core_cpp
         var_items = []
@@ -1303,6 +1355,18 @@ def search_and_measure_complex_focus_v2_fast(
                 contours[idx_p] = c_res
 
     del asm
+    if enable_coplanar_dedup:
+        summary["coplanar_dedup_suppressed"] = cpf2.dedup_coplanar_contours(
+            centers, confidence, results, contours, float(pitch),
+            review_bodies=review_bodies if return_review_bodies else None,
+            diagnostics=diagnostics if return_diagnostics else None,
+        )
+    if enable_shadow_suppress:
+        summary["shadow_suppressed"] = cpf2.suppress_large_particle_shadows(
+            centers, confidence, results, contours, float(pitch),
+            review_bodies=review_bodies if return_review_bodies else None,
+            diagnostics=diagnostics if return_diagnostics else None,
+        )
     out = [boxes, results, summary, contours]
     if return_review_bodies:
         out.append(review_bodies)

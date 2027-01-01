@@ -142,18 +142,33 @@ def batch_complex_morph_sizing(
     *,
     include_bbox: bool = True,
     review_trigger_um: float = 100.0,
+    enable_ws_guard: bool = True,
+    valley_ratio: float = 0.88,
+    return_ws_stats: bool = False,
 ):
-    """32-thread C++17+OpenMP batch ALGO-005 S3 v2 complex morphological sizing."""
+    """32-thread C++17+OpenMP batch ALGO-005 S3 v2.1 complex morphological sizing (with D1-D4 WS guards)."""
     if not items:
+        if return_ws_stats:
+            return [], [], {"blocked_d1_outside": 0, "blocked_d3_bisector": 0, "blocked_d4_no_valley": 0}
         return [], []
-    results, fallback_idx = _core.batch_complex_morph_sizing(
+    out = _core.batch_complex_morph_sizing(
         items,
         int(shape[0]),
         int(shape[1]),
         float(pitch),
         bool(include_bbox),
         float(review_trigger_um),
+        bool(enable_ws_guard),
+        float(valley_ratio),
+        bool(return_ws_stats),
     )
+    if return_ws_stats:
+        results, fallback_idx, ws_stats = out
+    else:
+        results, fallback_idx = out
+        ws_stats = None
     if include_bbox:
         results = [_attach_circularity(r) for r in results]
+    if return_ws_stats:
+        return results, list(fallback_idx), dict(ws_stats)
     return results, list(fallback_idx)

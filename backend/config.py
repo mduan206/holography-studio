@@ -66,6 +66,34 @@ LEGACY_PIPELINE_ALIASES = {
     "holoresnet_v4_raw_only": "clean_pod4",
 }
 
+TRAIN009_010_NATIVE_ONLY_PIPELINES = frozenset(
+    {
+        "planb_selective_sup",
+        "planb_nested_sup",
+        "planb_nested_selfsup",
+        "clean_pod4",
+        "ortho_dual_pga",
+    }
+)
+
+
+def resolve_effective_band_mode(pipeline: str, requested_mode: str | None) -> str:
+    """Resolve depth band per WP-SW-08 §2.6 (`SW-Fix-1`).
+
+    - TRAIN-009/010 (`planb_*`, `clean_pod4`, `ortho_dual_pga`): `auto` / `stitch_2band` /
+      `full100` map to `native` (`CF2/CF3=0-100, CF4=0-80, CF5/M8X=0-30 mm`, 2x faster &
+      zero OOD `slab_mm` explosion); `band_5cm` is preserved for `native_subrange_filter`.
+    - `holoresnet_v5_phys` (TRAIN-007): `auto` maps to `full100`; `band_5cm` / `stitch_2band`
+      remain natively supported.
+    """
+    mode = str(requested_mode or "auto").strip().lower()
+    resolved_pipe = LEGACY_PIPELINE_ALIASES.get(str(pipeline), str(pipeline))
+    if resolved_pipe in TRAIN009_010_NATIVE_ONLY_PIPELINES:
+        if mode in ("auto", "native", "stitch_2band", "full100"):
+            return "native"
+        return mode
+    return "full100" if mode == "auto" else mode
+
 SUPPORTED_OPTICS = ("CF2", "CF3", "CF4", "CF5")
 SUPPORTED_FOCUS_MODES = ("learned", "particles")
 SUPPORTED_SUBSTRATE_MODES = ("auto", "frame", "band", "off")
@@ -78,6 +106,8 @@ FOCUS_STATUS_LABELS: dict[str, str] = {
     "accepted_complex_tog": "复场精聚焦 (ToG/GoG)",
     "accepted_complex_dubois": "复场精聚焦 (Dubois)",
     "flat_keep_coarse": "平峰保留粗深度",
+    "suppressed_coplanar_duplicate": "同平面重复轮廓合并",
+    "suppressed_large_particle_shadow": "大颗粒离焦阴影剔除",
     "manual_refined": "手动框选复算",
     "accepted": "传统光强精聚焦",
     "focus_without_contour": "已聚焦 (无有效轮廓)",

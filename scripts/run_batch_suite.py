@@ -130,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Tunable diagnostic parameters
     p.add_argument("--focus-mode", choices=("learned", "particles"), default="learned")
-    p.add_argument("--v5-band-mode", choices=("full100", "native", "band_5cm", "stitch_2band"), default="full100")
+    p.add_argument("--v5-band-mode", choices=("auto", "native", "full100", "band_5cm", "stitch_2band"), default="auto")
     p.add_argument("--v5-z-min", type=float, default=0.0)
     p.add_argument("--v5-z-max", type=float, default=100.0)
     p.add_argument("--substrate-mode", choices=("auto", "frame", "band", "off"), default="auto")
@@ -143,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Storage & scheduling
     p.add_argument("--storage", choices=("full", "balanced", "compact"), default="balanced", help="存储策略 (默认 balanced)")
-    p.add_argument("--order", choices=("by_model", "by_segment"), default="by_model")
+    p.add_argument("--order", choices=("by_model", "by_segment"), default="by_segment")
     p.add_argument("--no-skip-existing", action="store_true", help="即使已有同名完成任务也重新计算")
     p.add_argument("--api-url", default="http://127.0.0.1:8765", help="运行中的 Studio 后端地址")
     p.add_argument("--headless", action="store_true", help="强制本地进程内直接运行（不连接 8765 服务）")

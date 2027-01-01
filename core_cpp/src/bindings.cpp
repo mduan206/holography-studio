@@ -220,9 +220,12 @@ py::tuple py_batch_complex_morph_sizing(
     int full_h, int full_w,
     double pitch,
     bool include_bbox,
-    double review_trigger_um
+    double review_trigger_um,
+    bool enable_ws_guard,
+    double valley_ratio,
+    bool return_ws_stats
 ) {
-    // items: list of (re_crop, im_crop, attn_crop, x0, y0, x_full, y_full, dp, coplanar_nx2, focus_accepted)
+    // items: list of (re_crop, im_crop, attn_crop, x0, y0, x_full, y_full, dp, coplanar_nx2_or_3, focus_accepted)
     const int N = static_cast<int>(items.size());
     struct MorphTask {
         py::array_t<float, py::array::c_style | py::array::forcecast> re_arr;
@@ -233,7 +236,7 @@ py::tuple py_batch_complex_morph_sizing(
         const float* im_p;
         const float* att_p;
         const double* cop_p;
-        int crop_h, crop_w, x0, y0, n_cop;
+        int crop_h, crop_w, x0, y0, n_cop, cop_stride;
         double x_full, y_full, dp;
         bool focus_accepted;
     };
@@ -256,7 +259,9 @@ py::tuple py_batch_complex_morph_sizing(
         tk.x_full = t[5].cast<double>();
         tk.y_full = t[6].cast<double>();
         tk.dp = t[7].cast<double>();
-        tk.n_cop = (tk.cop_arr.ndim() == 2 && tk.cop_arr.shape(1) == 2) ? static_cast<int>(tk.cop_arr.shape(0)) : 0;
+        const int ccols = (tk.cop_arr.ndim() == 2) ? static_cast<int>(tk.cop_arr.shape(1)) : 0;
+        tk.cop_stride = (ccols == 2 || ccols == 3) ? ccols : 0;
+        tk.n_cop = (tk.cop_stride > 0) ? static_cast<int>(tk.cop_arr.shape(0)) : 0;
         tk.cop_p = tk.n_cop > 0 ? tk.cop_arr.data() : nullptr;
         tk.focus_accepted = t[9].cast<bool>();
         tasks.push_back(std::move(tk));
@@ -273,14 +278,16 @@ py::tuple py_batch_complex_morph_sizing(
                 tk.crop_h, tk.crop_w, tk.x0, tk.y0,
                 full_h, full_w,
                 tk.x_full, tk.y_full, tk.dp, pitch,
-                tk.cop_p, tk.n_cop,
-                include_bbox, tk.focus_accepted, review_trigger_um
+                tk.cop_p, tk.n_cop, tk.cop_stride,
+                include_bbox, tk.focus_accepted, review_trigger_um,
+                enable_ws_guard, valley_ratio
             );
         }
     }
 
     py::list py_res(N);
     py::list fallback_idx;
+    long long tot_d1 = 0, tot_d3 = 0, tot_d4 = 0;
     for (int i = 0; i < N; ++i) {
         const auto& r = out[i];
         if (r.needs_python_fallback) {
@@ -288,6 +295,9 @@ py::tuple py_batch_complex_morph_sizing(
             py_res[i] = py::none();
             continue;
         }
+        tot_d1 += r.ws_blocked_d1;
+        tot_d3 += r.ws_blocked_d3;
+        tot_d4 += r.ws_blocked_d4;
         if (!r.valid) {
             py_res[i] = py::none();
             continue;
@@ -313,6 +323,13 @@ py::tuple py_batch_complex_morph_sizing(
             d["_mask"] = std::move(mask_arr);
         }
         py_res[i] = std::move(d);
+    }
+    if (return_ws_stats) {
+        py::dict ws_stats;
+        ws_stats["blocked_d1_outside"] = tot_d1;
+        ws_stats["blocked_d3_bisector"] = tot_d3;
+        ws_stats["blocked_d4_no_valley"] = tot_d4;
+        return py::make_tuple(py_res, fallback_idx, ws_stats);
     }
     return py::make_tuple(py_res, fallback_idx);
 }
@@ -351,6 +368,8 @@ PYBIND11_MODULE(_holoresnet_core, m) {
           py::arg("pitch"), py::arg("adaptive") = true, py::arg("include_bbox") = false);
     m.def("batch_complex_morph_sizing", &py_batch_complex_morph_sizing,
           py::arg("items"), py::arg("full_h"), py::arg("full_w"),
-          py::arg("pitch"), py::arg("include_bbox") = true, py::arg("review_trigger_um") = 100.0);
+          py::arg("pitch"), py::arg("include_bbox") = true, py::arg("review_trigger_um") = 100.0,
+          py::arg("enable_ws_guard") = true, py::arg("valley_ratio") = 0.88,
+          py::arg("return_ws_stats") = false);
     m.def("get_omp_max_threads", &get_omp_max_threads);
 }

@@ -98,6 +98,9 @@ struct MorphResult {
     int mask_h = 0;
     int mask_w = 0;
     std::vector<uint8_t> mask;  // tight binary mask (at scale_factor resolution) for cv2 circularity
+    int ws_blocked_d1 = 0;
+    int ws_blocked_d3 = 0;
+    int ws_blocked_d4 = 0;
 };
 
 // Shared low-level helpers exposed for morph_core.cpp
@@ -122,10 +125,12 @@ MorphResult segment_particle_complex_morph_cpp(
     double x_full, double y_full,
     double pred_d_px,
     double pitch,
-    const double* coplanar_xy, int n_coplanar,
+    const double* coplanar_xy, int n_coplanar, int cop_stride,
     bool include_bbox,
     bool focus_accepted,
-    double review_trigger_um
+    double review_trigger_um,
+    bool enable_ws_guard = true,
+    double valley_ratio = 0.88
 );
 
 }  // namespace holo

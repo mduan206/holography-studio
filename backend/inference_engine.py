@@ -27,7 +27,7 @@ from typing import Any, Callable
 import numpy as np
 import torch
 
-from backend.config import DEPTH_RECON_ROOT, STUDIO_ROOT
+from backend.config import DEPTH_RECON_ROOT, STUDIO_ROOT, resolve_effective_band_mode
 
 for _p in (STUDIO_ROOT, DEPTH_RECON_ROOT):
     if str(_p) not in sys.path:
@@ -49,6 +49,8 @@ class WarmModelRegistry:
             "w_raw": None,
             "w_static": None,
             "w_pod": None,
+            "sheath_mov": None,
+            "sheath_l2": None,
         }
         self._installed = False
         self._worker_mod = None
@@ -349,7 +351,8 @@ class WarmModelRegistry:
                     self.mag = float(magnification)
                     self.pitch = 20.0 / self.mag
                     self.references = StudioReferenceSelector(images, context)
-                    self.band_mode = str(v5_band_mode or "full100")
+                    raw_bm = str(v5_band_mode or "auto").strip().lower()
+                    self.band_mode = "full100" if raw_bm == "auto" else raw_bm
                     self.z_min_mm = float(v5_z_min_mm)
                     self.z_max_mm = float(v5_z_max_mm)
                     self.last_focus_attn_map = None
@@ -380,9 +383,11 @@ class WarmModelRegistry:
                     images,
                     context,
                     *,
-                    v5_band_mode: str = "full100",
+                    v5_band_mode: str = "native",
                     v5_z_min_mm: float = 0.0,
                     v5_z_max_mm: float = 100.0,
+                    enable_schlieren_gate: bool = True,
+                    force_native_proxy: bool = True,
                 ):
                     key = ("ortho_dual_pga", str(Path(weights).resolve()), str(device))
 
@@ -402,15 +407,19 @@ class WarmModelRegistry:
                     self._init_common(
                         device, group, magnification, images, context,
                         v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                        enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
                     )
                     self.references = StudioReferenceSelector(images, context)
 
-                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET, subrange_margin_mm: float = 0.0):
                     from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
                     FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
                     FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
                     registry.clear_latest_diagnostics()
-                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    out = super().predict(
+                        path, image, check_stop,
+                        candidate_limit=candidate_limit, subrange_margin_mm=subrange_margin_mm,
+                    )
                     if self.last_focus_attn_map is not None:
                         arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                         registry._latest_diag["focus_attn"] = arr
@@ -433,9 +442,11 @@ class WarmModelRegistry:
                     images,
                     context,
                     *,
-                    v5_band_mode: str = "full100",
+                    v5_band_mode: str = "native",
                     v5_z_min_mm: float = 0.0,
                     v5_z_max_mm: float = 100.0,
+                    enable_schlieren_gate: bool = True,
+                    force_native_proxy: bool = True,
                 ):
                     key = ("clean_pod4", str(Path(weights).resolve()), str(device))
 
@@ -453,21 +464,28 @@ class WarmModelRegistry:
                     self._init_common(
                         device, group, magnification, images, context,
                         v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                        enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
                     )
                     self.references = StudioReferenceSelector(images, context)
 
-                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET, subrange_margin_mm: float = 0.0):
                     from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
                     FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
                     FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
                     registry.clear_latest_diagnostics()
-                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    out = super().predict(
+                        path, image, check_stop,
+                        candidate_limit=candidate_limit, subrange_margin_mm=subrange_margin_mm,
+                    )
                     if self.last_focus_attn_map is not None:
                         arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                         registry._latest_diag["focus_attn"] = arr
                     if isinstance(self.last_review_context, dict) and self.last_review_context.get("alpha_pod_s2") is not None:
                         a_arr = np.clip(self.last_review_context["alpha_pod_s2"], 0.0, 1.0)
                         registry._latest_diag["alpha_pod"] = np.rint(a_arr * 255.0).astype(np.uint8)
+                    if self.last_slot_weights_maps:
+                        for sw_k, sw_arr in self.last_slot_weights_maps.items():
+                            registry._latest_diag[sw_k] = sw_arr
                     _capture_bg_eff_s2(image, self.last_review_context)
                     return out
 
@@ -484,9 +502,11 @@ class WarmModelRegistry:
                     images,
                     context,
                     *,
-                    v5_band_mode: str = "full100",
+                    v5_band_mode: str = "native",
                     v5_z_min_mm: float = 0.0,
                     v5_z_max_mm: float = 100.0,
+                    enable_schlieren_gate: bool = True,
+                    force_native_proxy: bool = True,
                 ):
                     key = ("planb", str(Path(weights).resolve()), str(device))
 
@@ -525,15 +545,19 @@ class WarmModelRegistry:
                     self._init_common(
                         device, group, magnification, images, context,
                         v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+                        enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
                     )
                     self.references = StudioReferenceSelector(images, context)
 
-                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET):
+                def predict(self, path, image, check_stop, *, candidate_limit=hb5.B5_CANDIDATE_BUDGET, subrange_margin_mm: float = 0.0):
                     from core_cpp.accelerated_pipeline import FULLFRAME_SIZING_CTX
                     FULLFRAME_SIZING_CTX.current_image_path = str(Path(path).resolve())
                     FULLFRAME_SIZING_CTX.current_magnification = float(self.mag)
                     registry.clear_latest_diagnostics()
-                    out = super().predict(path, image, check_stop, candidate_limit=candidate_limit)
+                    out = super().predict(
+                        path, image, check_stop,
+                        candidate_limit=candidate_limit, subrange_margin_mm=subrange_margin_mm,
+                    )
                     if self.last_focus_attn_map is not None:
                         arr = np.rint(np.clip(self.last_focus_attn_map, 0.0, 1.0) * 255.0).astype(np.uint8)
                         registry._latest_diag["focus_attn"] = arr
@@ -580,7 +604,7 @@ def build_worker_job_payload(req_dict: dict[str, Any], *, images_override: list[
         "complex_physical_focus": bool(req_dict.get("complex_physical_focus", True)),
         "morph_contour_sizing": bool(req_dict.get("morph_contour_sizing", True)),
         "large_particle_soot_review": req_dict.get("large_particle_soot_review", True),
-        "v5_band_mode": str(req_dict.get("v5_band_mode", "full100")),
+        "v5_band_mode": resolve_effective_band_mode(req_dict["pipeline"], req_dict.get("v5_band_mode", "auto")),
         "v5_z_min_mm": float(req_dict.get("v5_z_min_mm", 0.0)),
         "v5_z_max_mm": float(req_dict.get("v5_z_max_mm", 100.0)),
         "storage_profile": str(req_dict.get("storage_profile", "full") or "full"),

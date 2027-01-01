@@ -39,6 +39,8 @@ from v4_model import MultiMagPhysV4Net, to_fast_device as to_fast_v4
 from v4_slot_attn import MultiMagPhysV4SlotAttnNet, build_bg_phys_4ch_s2
 from v5_features import propagation_residual_v5_gpu, spatial_features_v5_gpu
 from v5_model import MultiMagPhysV5Net, decode_phys_v5, stitch_two_band_detections
+from decode_v5_dedup import decode_phys_v5_dedup
+from schlieren_sheath_gate import calibrate_schlieren_scores, compute_schlieren_sheath_gate
 from ortho_bg_methods import build_ortho_phys_s2, estimate_clean_logpod4
 from v5_ortho_model import MultiMagPhysV5OrthoNet
 from diff_asm_v5 import _res4_diff, propagation_residual_v5_diff_gpu
@@ -608,7 +610,8 @@ class HoloResNetV5PhysDetector:
         self.mag = float(magnification)
         self.pitch = 20.0 / self.mag
         self.references = B5ReferenceSelector(images, context)
-        self.band_mode = str(v5_band_mode or "full100")
+        raw_bm = str(v5_band_mode or "auto").strip().lower()
+        self.band_mode = "full100" if raw_bm == "auto" else raw_bm
         self.z_min_mm = float(v5_z_min_mm)
         self.z_max_mm = float(v5_z_max_mm)
         self.last_focus_attn_map = None
@@ -681,7 +684,7 @@ class HoloResNetV5PhysDetector:
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
         }
-        cands = decode_phys_v5(
+        cands = decode_phys_v5_dedup(
             heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv,
             pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
             limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
@@ -823,9 +826,11 @@ class _Train009V5BaseDetector:
         images,
         context,
         *,
-        v5_band_mode: str = "full100",
+        v5_band_mode: str = "native",
         v5_z_min_mm: float = 0.0,
         v5_z_max_mm: float = 100.0,
+        enable_schlieren_gate: bool = True,
+        force_native_proxy: bool = True,
     ):
         self.device = device
         self.dtype = torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
@@ -833,15 +838,96 @@ class _Train009V5BaseDetector:
         self.mag = float(magnification)
         self.pitch = 20.0 / self.mag
         self.references = B5ReferenceSelector(images, context)
-        self.band_mode = str(v5_band_mode or "full100")
+        raw_bm = str(v5_band_mode or "native").strip().lower()
+        self.band_mode = "native" if raw_bm == "auto" else raw_bm
         self.z_min_mm = float(v5_z_min_mm)
         self.z_max_mm = float(v5_z_max_mm)
+        self.enable_schlieren_gate = bool(enable_schlieren_gate)
+        self.force_native_proxy = bool(force_native_proxy)
         self.last_focus_attn_map = None
         self.last_review_context = None
         self.last_slot_weights_maps = None
+        self.last_schlieren_attenuated = 0
 
     def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
         raise NotImplementedError
+
+    def _dispatch_bands(self, padded, height, width, bg_bundle, check_stop, *, cache_key=None, subrange_margin_mm: float = 0.0):
+        native_lo, native_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
+        if self.force_native_proxy:
+            if self.band_mode == "band_5cm":
+                keep_lo = float(np.clip(self.z_min_mm, 0.0, 95.0))
+                keep_hi = float(np.clip(self.z_max_mm, keep_lo + 5.0, 100.0))
+                candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                    padded, height, width, bg_bundle, native_lo, native_hi, check_stop, cache_key=cache_key
+                )
+                eff_lo = max(native_lo, keep_lo - float(subrange_margin_mm))
+                eff_hi = min(native_hi, keep_hi + float(subrange_margin_mm))
+                if len(candidates):
+                    candidates = candidates[(candidates[:, 3] >= eff_lo) & (candidates[:, 3] <= eff_hi)]
+                self.last_focus_attn_map = attn_np
+                self.last_review_context = rev_ctx
+                self.last_slot_weights_maps = sw_maps
+                return candidates, [keep_lo, min(keep_hi, native_hi)], "native_subrange_filter"
+            # Rule 1 (SW-Fix-1): auto / native / stitch_2band / full100 all run single native band (2x faster & zero OOD)
+            candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                padded, height, width, bg_bundle, native_lo, native_hi, check_stop, cache_key=cache_key
+            )
+            self.last_focus_attn_map = attn_np
+            self.last_review_context = rev_ctx
+            self.last_slot_weights_maps = sw_maps
+            return candidates, [native_lo, native_hi], "native"
+
+        if self.band_mode == "stitch_2band":
+            c_lo, attn_lo, ctx_lo, sw_lo = self._run_band(
+                padded, height, width, bg_bundle, 0.0, 55.0, check_stop, cache_key=cache_key
+            )
+            if len(c_lo):
+                c_lo = c_lo[c_lo[:, 3] < 50.0]
+            c_hi, attn_hi, ctx_hi, sw_hi = self._run_band(
+                padded, height, width, bg_bundle, 45.0, 100.0, check_stop, cache_key=cache_key
+            )
+            if len(c_hi):
+                c_hi = c_hi[c_hi[:, 3] >= 50.0]
+            candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
+            self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
+            use_hi = len(c_hi) >= len(c_lo)
+            self.last_review_context = {
+                **(ctx_hi if use_hi else ctx_lo),
+                "split_mm": 50.0,
+                "bands": [ctx_lo, ctx_hi],
+            }
+            self.last_slot_weights_maps = sw_hi if use_hi else sw_lo
+            return candidates, [0.0, 100.0], "stitch_2band"
+        if self.band_mode == "band_5cm":
+            inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
+            candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop, cache_key=cache_key
+            )
+            if len(candidates):
+                if keep_hi >= 99.9:
+                    candidates = candidates[candidates[:, 3] >= keep_lo]
+                else:
+                    candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
+            self.last_focus_attn_map = attn_np
+            self.last_review_context = rev_ctx
+            self.last_slot_weights_maps = sw_maps
+            return candidates, [keep_lo, keep_hi], "band_5cm"
+        if self.band_mode == "native":
+            candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+                padded, height, width, bg_bundle, native_lo, native_hi, check_stop, cache_key=cache_key
+            )
+            self.last_focus_attn_map = attn_np
+            self.last_review_context = rev_ctx
+            self.last_slot_weights_maps = sw_maps
+            return candidates, [native_lo, native_hi], "native"
+        candidates, attn_np, rev_ctx, sw_maps = self._run_band(
+            padded, height, width, bg_bundle, 0.0, 100.0, check_stop, cache_key=cache_key
+        )
+        self.last_focus_attn_map = attn_np
+        self.last_review_context = rev_ctx
+        self.last_slot_weights_maps = sw_maps
+        return candidates, [0.0, 100.0], "full100"
 
     @torch.inference_mode()
     def predict_with_refs(
@@ -853,6 +939,7 @@ class _Train009V5BaseDetector:
         candidate_limit=B5_CANDIDATE_BUDGET,
         refs_paths=(),
         cache_key: str | None = None,
+        subrange_margin_mm: float = 0.0,
     ):
         height, width = image.shape
         if min(height, width) < 32:
@@ -880,58 +967,11 @@ class _Train009V5BaseDetector:
                     mode = f"{self.arm_name}_{self.band_mode}"
 
                 self.last_slot_weights_maps = None
-                if self.band_mode == "stitch_2band":
-                    c_lo, attn_lo, ctx_lo, sw_lo = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 55.0, check_stop, cache_key=cache_key
-                    )
-                    if len(c_lo):
-                        c_lo = c_lo[c_lo[:, 3] < 50.0]
-                    c_hi, attn_hi, ctx_hi, sw_hi = self._run_band(
-                        padded, height, width, bg_bundle, 45.0, 100.0, check_stop, cache_key=cache_key
-                    )
-                    if len(c_hi):
-                        c_hi = c_hi[c_hi[:, 3] >= 50.0]
-                    candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
-                    self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
-                    use_hi = len(c_hi) >= len(c_lo)
-                    self.last_review_context = {
-                        **(ctx_hi if use_hi else ctx_lo),
-                        "split_mm": 50.0,
-                        "bands": [ctx_lo, ctx_hi],
-                    }
-                    self.last_slot_weights_maps = sw_hi if use_hi else sw_lo
-                    used_range = [0.0, 100.0]
-                elif self.band_mode == "band_5cm":
-                    inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
-                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop, cache_key=cache_key
-                    )
-                    if len(candidates):
-                        if keep_hi >= 99.9:
-                            candidates = candidates[candidates[:, 3] >= keep_lo]
-                        else:
-                            candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = sw_maps
-                    used_range = [keep_lo, keep_hi]
-                elif self.band_mode == "native":
-                    z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
-                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop, cache_key=cache_key
-                    )
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = sw_maps
-                    used_range = [z_lo, z_hi]
-                else:
-                    candidates, attn_np, rev_ctx, sw_maps = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop, cache_key=cache_key
-                    )
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = sw_maps
-                    used_range = [0.0, 100.0]
+                self.last_schlieren_attenuated = 0
+                candidates, used_range, eff_band_mode = self._dispatch_bands(
+                    padded, height, width, bg_bundle, check_stop,
+                    cache_key=cache_key, subrange_margin_mm=subrange_margin_mm,
+                )
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
             _maybe_empty_cuda_cache(self.device)
@@ -944,17 +984,19 @@ class _Train009V5BaseDetector:
         top = candidates[valid][:candidate_limit] if len(candidates) else np.zeros((0, 4), dtype=np.float32)
         return top[:, [0, 1, 3, 2]], dict(
             mode=mode,
-            decoder="decode_phys_v5",
+            decoder="decode_phys_v5_dedup",
             architecture=self.arch_name,
             arm=self.arm_name,
             band_mode=self.band_mode,
+            effective_band_mode=eff_band_mode,
             z_range_mm=used_range,
+            schlieren_attenuated=int(self.last_schlieren_attenuated),
             references=list(map(str, refs_paths)) if padded_refs else [],
             background_status=bg_status,
         )
 
     @torch.inference_mode()
-    def predict(self, path, image, check_stop, *, candidate_limit=B5_CANDIDATE_BUDGET):
+    def predict(self, path, image, check_stop, *, candidate_limit=B5_CANDIDATE_BUDGET, subrange_margin_mm: float = 0.0):
         refs = self.references.select(path, image.shape)
         refs_arrays = []
         if refs:
@@ -971,6 +1013,7 @@ class _Train009V5BaseDetector:
             image, refs_arrays, check_stop, candidate_limit=candidate_limit,
             refs_paths=refs if refs_arrays else (),
             cache_key=str(Path(path).resolve()) if path is not None else None,
+            subrange_margin_mm=subrange_margin_mm,
         )
 
 
@@ -989,9 +1032,11 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
         images,
         context,
         *,
-        v5_band_mode: str = "full100",
+        v5_band_mode: str = "native",
         v5_z_min_mm: float = 0.0,
         v5_z_max_mm: float = 100.0,
+        enable_schlieren_gate: bool = True,
+        force_native_proxy: bool = True,
     ):
         state = torch.load(weights, map_location="cpu", weights_only=True)
         if state.get("arm") != "ortho_dual_pga" or state.get("step") != 400 or "ema" not in state:
@@ -1003,6 +1048,7 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
         self._init_common(
             device, group, magnification, images, context,
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+            enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
         )
 
     def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
@@ -1017,6 +1063,7 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
         spv_out = ppv_out = None
         p_bg_np = None
         mad_s2_np = None
+        sh_mov_s2 = sh_l2_s2 = None
         if bg_bundle is not None:
             naive_bg, pod_bg, pod_rel, mad_t, neff_t = bg_bundle
             tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
@@ -1030,6 +1077,9 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
 
             p_bg = pod_bg.float()
             p_rel = pod_rel.float()
+            if self.enable_schlieren_gate:
+                att_hw, _att_s2, sh_mov_s2, sh_l2_s2 = compute_schlieren_sheath_gate(tgt_t, p_bg)
+                p_rel = (p_rel * att_hw).clamp(0.05, 1.0)
             p_r4 = _res4_exact(tgt_t, p_bg, p_rel)
             ppv, pp2, pppoly, ppcpx = propagation_residual_v5_gpu(
                 padded, p_bg, p_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
@@ -1077,14 +1127,18 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
         gmaps = heads.get("gate_maps") or {}
         alpha_pod = gmaps.get("alpha_pod")
         sw = gmaps.get("slot_weights_3d")
-        sw_maps = None
+        sw_maps = {}
         if sw is not None:
             sw_2d = sw.float().mean(dim=2)[0]  # (3, H/2, W/2)
-            sw_maps = {
+            sw_maps.update({
                 "w_raw": (sw_2d[0].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
                 "w_static": (sw_2d[1].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
                 "w_pod": (sw_2d[2].clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
-            }
+            })
+        if sh_mov_s2 is not None and sh_l2_s2 is not None:
+            sw_maps["sheath_mov"] = (sh_mov_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy()
+            sw_maps["sheath_l2"] = (sh_l2_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy()
+        sw_maps_out = sw_maps or None
 
         if spv_out is not None and ppv_out is not None and sw is not None:
             sw_f = sw.float()
@@ -1103,13 +1157,16 @@ class HoloResNetOrthoDualPGADetector(_Train009V5BaseDetector):
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
         }
-        cands = decode_phys_v5(
+        cands = decode_phys_v5_dedup(
             heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=prop_dec,
             pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
             limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
         )
+        if sh_l2_s2 is not None and len(cands):
+            cands, n_sh = calibrate_schlieren_scores(cands, sh_l2_s2)
+            self.last_schlieren_attenuated += int(n_sh)
         del rb, rv, rp, rc, bg_in, spv_out, ppv_out, prop_dec, heads
-        return cands, attn_np, review_ctx, sw_maps
+        return cands, attn_np, review_ctx, sw_maps_out
 
 
 class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
@@ -1127,9 +1184,11 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
         images,
         context,
         *,
-        v5_band_mode: str = "full100",
+        v5_band_mode: str = "native",
         v5_z_min_mm: float = 0.0,
         v5_z_max_mm: float = 100.0,
+        enable_schlieren_gate: bool = True,
+        force_native_proxy: bool = True,
     ):
         state = torch.load(weights, map_location="cpu", weights_only=True)
         if state.get("arm") != "clean_pod4" or state.get("step") != 400 or "ema" not in state:
@@ -1141,6 +1200,7 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
         self._init_common(
             device, group, magnification, images, context,
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+            enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
         )
 
     def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
@@ -1156,11 +1216,20 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
         p_bg_np = None
         pod_rel_s2_np = None
         mad_s2_np = None
+        sh_mov_s2 = sh_l2_s2 = None
+        diag_maps = None
         if bg_bundle is not None:
             _naive_bg, pod_bg, pod_rel, _mad_t, _neff_t = bg_bundle
             tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
             p_bg = pod_bg.float()
             p_rel = pod_rel.float()
+            if self.enable_schlieren_gate:
+                att_hw, _att_s2, sh_mov_s2, sh_l2_s2 = compute_schlieren_sheath_gate(tgt_t, p_bg)
+                p_rel = (p_rel * att_hw).clamp(0.05, 1.0)
+                diag_maps = {
+                    "sheath_mov": (sh_mov_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                    "sheath_l2": (sh_l2_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                }
             p_r4 = _res4_exact(tgt_t, p_bg, p_rel)
             ppv, pp2, pppoly, ppcpx = propagation_residual_v5_gpu(
                 padded, p_bg, p_rel, self.group, self.pitch, self.device, z_min_mm=z_lo, z_max_mm=z_hi
@@ -1204,13 +1273,16 @@ class HoloResNetCleanPod4Detector(_Train009V5BaseDetector):
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
         }
-        cands = decode_phys_v5(
+        cands = decode_phys_v5_dedup(
             heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv_out,
             pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
             limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
         )
+        if sh_l2_s2 is not None and len(cands):
+            cands, n_sh = calibrate_schlieren_scores(cands, sh_l2_s2)
+            self.last_schlieren_attenuated += int(n_sh)
         del rb, rv, rp, rc, bg_in, ppv_out, heads
-        return cands, attn_np, review_ctx, None
+        return cands, attn_np, review_ctx, diag_maps
 
 
 TRAIN010_SEED = 20261230
@@ -1244,9 +1316,11 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         images,
         context,
         *,
-        v5_band_mode: str = "full100",
+        v5_band_mode: str = "native",
         v5_z_min_mm: float = 0.0,
         v5_z_max_mm: float = 100.0,
+        enable_schlieren_gate: bool = True,
+        force_native_proxy: bool = True,
     ):
         state = torch.load(weights, map_location="cpu", weights_only=True)
         arm = str(state.get("arm") or "")
@@ -1270,6 +1344,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         self._init_common(
             device, group, magnification, images, context,
             v5_band_mode=v5_band_mode, v5_z_min_mm=v5_z_min_mm, v5_z_max_mm=v5_z_max_mm,
+            enable_schlieren_gate=enable_schlieren_gate, force_native_proxy=force_native_proxy,
         )
 
     def _run_band(self, padded, height, width, bg_bundle, z_lo, z_hi, check_stop, *, cache_key=None):
@@ -1286,6 +1361,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         alpha_pod_s2_np = None
         mad_s2_np = None
         diag_maps = None
+        sh_mov_s2 = sh_l2_s2 = None
 
         if bg_bundle is not None:
             tgt_t = torch.as_tensor(padded, dtype=torch.float32, device=self.device)
@@ -1300,14 +1376,22 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                 eps=PLANB_SUBSPACE_EPS,
             )
             w_s2, a_s2, k_eff_s2 = self.mixer(diag_s2, opt)
+            if self.enable_schlieren_gate:
+                bg_star0, _ = synthesize_bg_fullres(
+                    bg_bundle["mu_log"], bg_bundle["mode_maps"], w_s2, a_s2, bg_bundle["rel_base"], eps=PLANB_SUBSPACE_EPS
+                )
+                _att_hw, att_s2, sh_mov_s2, sh_l2_s2 = compute_schlieren_sheath_gate(tgt_t, bg_star0)
+                a_use = (a_s2 * att_s2).clamp(0.05, 1.0)
+            else:
+                a_use = a_s2
             bg_star, rel_star = synthesize_bg_fullres(
-                bg_bundle["mu_log"], bg_bundle["mode_maps"], w_s2, a_s2, bg_bundle["rel_base"], eps=PLANB_SUBSPACE_EPS
+                bg_bundle["mu_log"], bg_bundle["mode_maps"], w_s2, a_use, bg_bundle["rel_base"], eps=PLANB_SUBSPACE_EPS
             )
             r4_d = _res4_diff(tgt_t, bg_star, rel_star).unsqueeze(0)
             pv, p2, ppo, pcp = propagation_residual_v5_diff_gpu(
                 tgt_t, bg_star, bg_bundle["rel_base"], self.group, self.pitch, self.device,
                 z_min_mm=z_lo, z_max_mm=z_hi, use_checkpoint=False, use_peel=True,
-                alpha_s2_override=a_s2,
+                alpha_s2_override=a_use,
             )
             ppv_out = pv.unsqueeze(0)
             bg_in = {
@@ -1318,12 +1402,15 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                 "pod_prop_cpx_s2": pcp.unsqueeze(0),
             }
             bg_dn_np = bg_star[:height, :width].detach().cpu().numpy().astype(np.float32)
-            alpha_pod_s2_np = a_s2[0, 0].float().detach().cpu().numpy()
+            alpha_pod_s2_np = a_use[0, 0].float().detach().cpu().numpy()
             mad_s2_np = bg_bundle["mad"][:height, :width][::2, ::2].detach().cpu().numpy().astype(np.float32)
             diag_maps = {
-                "alpha_pod": (a_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
+                "alpha_pod": (a_use[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
                 "k_eff": ((k_eff_s2[0, 0].float() / 6.0).clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy(),
             }
+            if sh_mov_s2 is not None and sh_l2_s2 is not None:
+                diag_maps["sheath_mov"] = (sh_mov_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy()
+                diag_maps["sheath_l2"] = (sh_l2_s2[0, 0].float().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).cpu().numpy()
 
         check_stop()
         with torch.amp.autocast("cuda", dtype=self.dtype):
@@ -1352,11 +1439,14 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
             "z_min_mm": float(z_lo),
             "z_max_mm": float(z_hi),
         }
-        cands = decode_phys_v5(
+        cands = decode_phys_v5_dedup(
             heads, raw_vol_s2=rv.unsqueeze(0), prop_vol_s2=ppv_out,
             pitch_um=self.pitch, z_min_mm=float(z_lo), z_max_mm=float(z_hi),
             limit=B5_DECODE_LIMIT, halo_dedup=True, vote_boost=0.0,
         )
+        if sh_l2_s2 is not None and len(cands):
+            cands, n_sh = calibrate_schlieren_scores(cands, sh_l2_s2)
+            self.last_schlieren_attenuated += int(n_sh)
         del rb, rv, rp, rc, bg_in, ppv_out, heads
         return cands, attn_np, review_ctx, diag_maps
 
@@ -1370,6 +1460,7 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         candidate_limit=B5_CANDIDATE_BUDGET,
         refs_paths=(),
         cache_key: str | None = None,
+        subrange_margin_mm: float = 0.0,
     ):
         height, width = image.shape
         if min(height, width) < 32:
@@ -1397,58 +1488,11 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
                     mode = f"{self.arm_name}_{self.band_mode}"
 
                 self.last_slot_weights_maps = None
-                if self.band_mode == "stitch_2band":
-                    c_lo, attn_lo, ctx_lo, dm_lo = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 55.0, check_stop, cache_key=cache_key
-                    )
-                    if len(c_lo):
-                        c_lo = c_lo[c_lo[:, 3] < 50.0]
-                    c_hi, attn_hi, ctx_hi, dm_hi = self._run_band(
-                        padded, height, width, bg_bundle, 45.0, 100.0, check_stop, cache_key=cache_key
-                    )
-                    if len(c_hi):
-                        c_hi = c_hi[c_hi[:, 3] >= 50.0]
-                    candidates = stitch_two_band_detections(c_lo, c_hi, limit=B5_DECODE_LIMIT)
-                    self.last_focus_attn_map = np.maximum(attn_lo, attn_hi)
-                    use_hi = len(c_hi) >= len(c_lo)
-                    self.last_review_context = {
-                        **(ctx_hi if use_hi else ctx_lo),
-                        "split_mm": 50.0,
-                        "bands": [ctx_lo, ctx_hi],
-                    }
-                    self.last_slot_weights_maps = dm_hi if use_hi else dm_lo
-                    used_range = [0.0, 100.0]
-                elif self.band_mode == "band_5cm":
-                    inf_lo, inf_hi, keep_lo, keep_hi = _v5_guard_band(self.z_min_mm, self.z_max_mm)
-                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, inf_lo, inf_hi, check_stop, cache_key=cache_key
-                    )
-                    if len(candidates):
-                        if keep_hi >= 99.9:
-                            candidates = candidates[candidates[:, 3] >= keep_lo]
-                        else:
-                            candidates = candidates[(candidates[:, 3] >= keep_lo) & (candidates[:, 3] < keep_hi)]
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = dm_maps
-                    used_range = [keep_lo, keep_hi]
-                elif self.band_mode == "native":
-                    z_lo, z_hi = TRAIN009_NATIVE_BANDS.get(str(self.group).upper(), (0.0, 100.0))
-                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, z_lo, z_hi, check_stop, cache_key=cache_key
-                    )
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = dm_maps
-                    used_range = [z_lo, z_hi]
-                else:
-                    candidates, attn_np, rev_ctx, dm_maps = self._run_band(
-                        padded, height, width, bg_bundle, 0.0, 100.0, check_stop, cache_key=cache_key
-                    )
-                    self.last_focus_attn_map = attn_np
-                    self.last_review_context = rev_ctx
-                    self.last_slot_weights_maps = dm_maps
-                    used_range = [0.0, 100.0]
+                self.last_schlieren_attenuated = 0
+                candidates, used_range, eff_band_mode = self._dispatch_bands(
+                    padded, height, width, bg_bundle, check_stop,
+                    cache_key=cache_key, subrange_margin_mm=subrange_margin_mm,
+                )
         finally:
             torch.backends.cuda.matmul.allow_tf32 = previous_tf32
             _maybe_empty_cuda_cache(self.device)
@@ -1461,12 +1505,14 @@ class HoloResNetPlanBDetector(_Train009V5BaseDetector):
         top = candidates[valid][:candidate_limit] if len(candidates) else np.zeros((0, 4), dtype=np.float32)
         return top[:, [0, 1, 3, 2]], dict(
             mode=mode,
-            decoder="decode_phys_v5",
+            decoder="decode_phys_v5_dedup",
             architecture=self.arch_name,
             arm=self.arm_name,
             mixer_mode=self.mixer_mode,
             band_mode=self.band_mode,
+            effective_band_mode=eff_band_mode,
             z_range_mm=used_range,
+            schlieren_attenuated=int(self.last_schlieren_attenuated),
             references=list(map(str, refs_paths)) if padded_refs else [],
             background_status=bg_status,
         )

@@ -76,6 +76,7 @@ PARTICLE_COLUMNS: tuple[tuple[str, str, pa.DataType], ...] = (
     ("outer_dark_frac_global", "DOUBLE", pa.float64()),
     ("scale_inflation_ratio", "DOUBLE", pa.float64()),
     ("axial_tenengrad_prominence", "DOUBLE", pa.float64()),
+    ("prior_diameter_px", "DOUBLE", pa.float64()),
     ("edit_history_json", "VARCHAR", pa.string()),
 )
 
@@ -296,6 +297,7 @@ class StudioStorage:
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS outer_dark_frac_global DOUBLE")
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS scale_inflation_ratio DOUBLE")
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS axial_tenengrad_prominence DOUBLE")
+            self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS prior_diameter_px DOUBLE")
             self._conn.execute("ALTER TABLE particles ADD COLUMN IF NOT EXISTS edit_history_json VARCHAR")
             self._conn.execute(
                 """

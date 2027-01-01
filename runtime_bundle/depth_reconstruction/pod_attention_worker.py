@@ -78,6 +78,8 @@ def write_csv(path, records, *, include_bbox=False, include_radial=False, includ
     if include_soot_review:
         from large_particle_soot_review import SOOT_REVIEW_FIELDS
         fields += SOOT_REVIEW_FIELDS
+    if any("prior_diameter_px" in r for r in records):
+        fields += ("prior_diameter_px",)
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -796,10 +798,23 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                     return kept
 
                 if b5:
-                    candidates, b5_metadata = b5_detector.predict(
-                        image, gray, check_stop,
-                        candidate_limit=B5_CANDIDATE_BUDGET if b5_threshold is None else B5_DECODE_LIMIT,
+                    _use_subrange_margin = (
+                        b5_v5_family
+                        and not b5_v5_phys
+                        and physical_focus
+                        and str(job.get("v5_band_mode", "native")).strip().lower() == "band_5cm"
                     )
+                    if _use_subrange_margin:
+                        candidates, b5_metadata = b5_detector.predict(
+                            image, gray, check_stop,
+                            candidate_limit=B5_CANDIDATE_BUDGET if b5_threshold is None else B5_DECODE_LIMIT,
+                            subrange_margin_mm=2.0,
+                        )
+                    else:
+                        candidates, b5_metadata = b5_detector.predict(
+                            image, gray, check_stop,
+                            candidate_limit=B5_CANDIDATE_BUDGET if b5_threshold is None else B5_DECODE_LIMIT,
+                        )
                     temporal_state = b5_metadata["mode"]
                     b5_metadata.update(decoded_candidates=len(candidates), score_threshold=b5_threshold)
                     if b5_threshold is None:
@@ -875,45 +890,32 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
             physical_reconstructor = None
             complex_review_bodies = {}
             if physical_focus and use_complex_focus:
-                import complex_physical_focus_v2 as cpf_v2
+                import complex_physical_focus_v2p1 as cpf_v2
 
-                progress(pct, f"{prefix} · 无截断复数波前共识精对焦 ALGO-004 v2（{len(boxes)} 个候选）")
+                progress(pct, f"{prefix} · 无截断复数波前共识精对焦 ALGO-007 v2.3（{len(boxes)} 个候选）")
                 focus_attn = (getattr(b5_detector, "last_focus_attn_map", None)
                               if (b5 and (b5_v4_dual or b5_v4_raw or b5_v5_family)) else None)
                 centers_xy = box_centers(boxes)
-                pred_d_nb = cpf_v2.decode_scale_priors_v2(centers_xy, coarse, review_ctx)
+                pred_d_nb = cpf_v2.decode_scale_priors_v2(
+                    centers_xy, coarse, review_ctx,
+                    pitch_um=float(pitch), use_floor=True, apply_phys_cap=True,
+                )
                 all_nb_nx5 = (
                     np.column_stack((centers_xy[:, 0], centers_xy[:, 1], coarse, detected[:, 4], pred_d_nb)).astype(np.float64)
                     if len(centers_xy) else None
                 )
-                # WP-SW-06 near-camera guard: clamp lo >= 1.0 mm for z_c >= 2.0 mm to avoid Im(z=0)=0 pull
-                # while keeping complex_physical_focus_v2.py byte-identical to Track A SHA-256.
-                _orig_pdw = cpf_v2.point_depth_windows
-
-                def _near_camera_guarded_pdw(c_arr, d_arr):
-                    wins = _orig_pdw(c_arr, d_arr)
-                    d_f = np.asarray(d_arr, dtype=float)
-                    mask = d_f >= 2.0
-                    if np.any(mask):
-                        wins[mask, 0] = np.maximum(wins[mask, 0], 1.0)
-                    return wins
-
-                cpf_v2.point_depth_windows = _near_camera_guarded_pdw
-                try:
-                    boxes, physical_results, physical_summary, contours, complex_review_bodies = (
-                        cpf_v2.search_and_measure_complex_focus_v2(
-                            gray, centers_xy, detected[:, 4], coarse, pitch, scan, fusion["direction"],
-                            device, check_stop,
-                            cfg=cpf_v2.FocusV2Config.v5_full_v2(),
-                            review_ctx=review_ctx, attention_map=focus_attn,
-                            all_neighbors=all_nb_nx5,
-                            use_morph_segmenter=bool(job.get("morph_contour_sizing", True)),
-                            review_trigger_um=float(soot_review_cfg.trigger_diam_um),
-                            return_review_bodies=True,
-                        )
+                boxes, physical_results, physical_summary, contours, complex_review_bodies = (
+                    cpf_v2.search_and_measure_complex_focus_v2(
+                        gray, centers_xy, detected[:, 4], coarse, pitch, scan, fusion["direction"],
+                        device, check_stop,
+                        cfg=cpf_v2.FocusV2Config.algo007_full(),
+                        review_ctx=review_ctx, attention_map=focus_attn,
+                        all_neighbors=all_nb_nx5,
+                        use_morph_segmenter=bool(job.get("morph_contour_sizing", True)),
+                        review_trigger_um=float(soot_review_cfg.trigger_diam_um),
+                        return_review_bodies=True,
                     )
-                finally:
-                    cpf_v2.point_depth_windows = _orig_pdw
+                )
                 detected[:, :4] = boxes
             elif physical_focus:
                 progress(pct, f"{prefix} · 实际物方粗扫与精聚焦（{len(boxes)} 个候选）")
@@ -1057,6 +1059,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                   small_depth_observations=" ".join(tiny_refiner.views.ACTION_NAMES[a]
                                                                     for a in query_order[i] if a >= 0),
                                   small_depth_changed=bool(changed[i]))
+                if physical_focus and use_complex_focus:
+                    record["prior_diameter_px"] = float(max(coordinates[2] - coordinates[0], coordinates[3] - coordinates[1]))
                 if contour:
                     contour["image_area_px"] = contour.pop("apparent_area_px")
                     contour["image_area_um2"] = contour.pop("apparent_area_um2")
@@ -1064,6 +1068,26 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                     record["centroid_y_px"] = gray.shape[0] - contour["centroid_row_px_from_top"]
                     record["centroid_x_um"] = contour["centroid_x_px"] * pitch
                     record["centroid_y_um"] = record["centroid_y_px"] * pitch
+                    # SW-Fix-2: tighten box_*_px to measured ALGO-005 contour while preserving
+                    # prior_diameter_px + detection_x/y for 100% batch-vs-2D focus-curve parity
+                    if (
+                        physical_focus
+                        and use_complex_focus
+                        and "contour_left_px" in contour
+                        and "contour_top_px" in contour
+                        and "contour_right_px" in contour
+                        and "contour_bottom_px" in contour
+                    ):
+                        cl = float(contour["contour_left_px"])
+                        ct = float(contour["contour_top_px"])
+                        cr = float(contour["contour_right_px"])
+                        cb = float(contour["contour_bottom_px"])
+                        if cr > cl and cb > ct:
+                            pad_px = 1.5
+                            record["box_left_px"] = max(0.0, cl - pad_px)
+                            record["box_top_px"] = max(0.0, ct - pad_px)
+                            record["box_right_px"] = min(float(gray.shape[1]), cr + pad_px)
+                            record["box_bottom_px"] = min(float(gray.shape[0]), cb + pad_px)
                 if physical_focus:
                     focus = physical_results[i]
                     status = "focus_without_contour" if focus.status == "accepted" and contour is None else focus.status
@@ -1071,6 +1095,8 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                                   focus_alternative_z_mm=focus.alternative)
                     if focus.depth is None:
                         record["size_reason"] = "unresolved_focus"
+                    elif status in ("suppressed_coplanar_duplicate", "suppressed_large_particle_shadow"):
+                        record["size_reason"] = status
                 elif single_radial:
                     measured = float(model_diameters[i] * diameter_scale)
                     valid_size = bool(adopted[i] and np.isfinite(measured) and measured > 0)
@@ -1083,6 +1109,15 @@ def run_batch(job, output, progress, check_stop, *, hybrid_events=None, optical_
                     draw.rectangle(coordinates, outline="#71aaff" if sources[i].startswith(("temporal", "difference"))
                                    else "#32ebbc" if record["measurement_valid"] else "#ffb66c", width=1)
                 records.append(record)
+            if b5 and b5_metadata.get("effective_band_mode") == "native_subrange_filter":
+                z_rng = b5_metadata.get("z_range_mm")
+                if z_rng and len(z_rng) == 2:
+                    zlo_f, zhi_f = float(z_rng[0]), float(z_rng[1])
+                    records = [
+                        r for r in records
+                        if r.get("reconstruction_z_mm") is not None
+                        and zlo_f <= float(r["reconstruction_z_mm"]) <= zhi_f
+                    ]
             soot_review_summary = None
             if soot_review_cfg.enabled and records:
                 if physical_focus:

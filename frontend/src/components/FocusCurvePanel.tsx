@@ -53,6 +53,18 @@ const FOCUS_STATUS_META: Record<string, FocusStatusBadgeMeta> = {
     border: '#E3C36A',
     color: '#8A5A00',
   },
+  suppressed_coplanar_duplicate: {
+    label: '同平面重复轮廓合并',
+    bg: '#FFF8E1',
+    border: '#D9A326',
+    color: '#8A5A00',
+  },
+  suppressed_large_particle_shadow: {
+    label: '大颗粒离焦阴影剔除',
+    bg: '#FCE7F3',
+    border: '#DB2777',
+    color: '#9D174D',
+  },
   manual_refined: {
     label: '手动框选复算',
     bg: '#F3E8FF',

@@ -38,6 +38,7 @@ from backend.config import (
     SUPPORTED_SUBSTRATE_MODES,
     ensure_data_dirs,
     focus_status_label,
+    resolve_effective_band_mode,
 )
 from backend.batch_suite import (
     STORAGE_PROFILE_INFO,
@@ -248,8 +249,10 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                 "Ortho-Dual-PGA (TRAIN-010 Updated · 3-Slot Simplex PGA + Best Axial Accuracy)",
                 "HoloResNet v5 Phys (TRAIN-007 · step100 EMA + B4_LogBand + Movable 5cm Band)",
                 "ALGO-003 LP-SRV v2 (>=100um soot review)",
-                "ALGO-004 v2 (ALGO-006) Physics-Verified Consensus Complex Focus (ToG/GoG <-> Dubois-Tenengrad)",
-                "ALGO-005 Morph Subpx FWHM Segmentation S3 v2",
+                "ALGO-004 v2.1 (ALGO-007 Phase 1 v2.3.1) Physics-Verified Consensus Complex Focus + Coplanar Dedup + Shadow Suppression",
+                "ALGO-005 Morph Subpx FWHM Segmentation S3 v2.1 (D1-D4 Watershed Guards · 32T C++17/OpenMP)",
+                "ALGO-007 Schlieren Flame-Sheath Gate v2.3.1 (Layer 1 Motion + Layer 2 Union + Soft Score Calibration)",
+                "ALGO-007 Scale-Aware 3D NMS Decoder v2.2 (decode_v5_dedup) + Native Band Proxy",
                 "Dense Field K=600 Threshold Unlock (b5_score_threshold)",
             ],
             "telemetry": job_manager.get_telemetry(),
@@ -1145,10 +1148,11 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
             if not cal_path:
                 cal_path = (calibs.get(seg.optics) or [None])[0]
 
-            start_mm = max(0.0, req.v5_z_min_mm) if req.v5_band_mode == "band_5cm" else 0.0
+            eff_band_mode = resolve_effective_band_mode(pipe, req.v5_band_mode)
+            start_mm = max(0.0, req.v5_z_min_mm) if eff_band_mode == "band_5cm" else 0.0
             stop_mm = (
                 min(100.0, max(req.v5_z_min_mm + 5.0, req.v5_z_max_mm))
-                if req.v5_band_mode == "band_5cm"
+                if eff_band_mode == "band_5cm"
                 else (100.0 if req.focus_mode == "particles" and req.complex_physical_focus else 80.0)
             )
 
@@ -1176,7 +1180,7 @@ def create_app(data_dir: Path | None = None, *, telemetry_interval_s: float = 1.
                     complex_physical_focus=req.complex_physical_focus,
                     morph_contour_sizing=req.morph_contour_sizing,
                     large_particle_soot_review=req.large_particle_soot_review,
-                    v5_band_mode=req.v5_band_mode,
+                    v5_band_mode=eff_band_mode,
                     v5_z_min_mm=req.v5_z_min_mm,
                     v5_z_max_mm=req.v5_z_max_mm,
                     storage_profile=req.storage_profile,
